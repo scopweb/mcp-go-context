@@ -26,6 +26,7 @@ type ContextConfig struct {
 	MaxTokens         int      `json:"maxTokens"`
 	DefaultLibraries  []string `json:"defaultLibraries"`
 	ProjectPaths      []string `json:"projectPaths"`
+	ProjectRoots      []string `json:"projectRoots,omitempty"` // directories to scan for multiple projects
 	IgnorePatterns    []string `json:"ignorePatterns"`
 	AutoDetectDeps    bool     `json:"autoDetectDeps"`
 	ContextWindowSize int      `json:"contextWindowSize"`
@@ -63,6 +64,7 @@ func DefaultConfig() *Config {
 			MaxTokens:         10000,
 			DefaultLibraries:  []string{},
 			ProjectPaths:      []string{"."},
+			ProjectRoots:      []string{},
 			IgnorePatterns:    []string{"*.log", "*.tmp", "node_modules", ".git", "vendor"},
 			AutoDetectDeps:    true,
 			ContextWindowSize: 5000,
@@ -71,7 +73,7 @@ func DefaultConfig() *Config {
 			Enabled:    true,
 			Directory:  filepath.Join(homeDir, ".mcp-go-context", "cache"),
 			MaxSizeMB:  500,
-			TTLMinutes: 1440, // 24 hours
+			TTLMinutes: 1440,
 		},
 		Memory: MemoryConfig{
 			Enabled:        true,
@@ -105,19 +107,18 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 
-	// Expand environment variables and ~ in paths
 	cfg.Memory.StoragePath = expandPath(cfg.Memory.StoragePath)
 	cfg.Cache.Directory = expandPath(cfg.Cache.Directory)
+	for i, r := range cfg.Context.ProjectRoots {
+		cfg.Context.ProjectRoots[i] = expandPath(r)
+	}
 
-	// Validate and fix StoragePath if it appears to be a file path
 	if cfg.Memory.StoragePath != "" {
 		if info, err := os.Stat(cfg.Memory.StoragePath); err == nil && !info.IsDir() {
-			// It's a file, not a directory - convert to directory by taking parent
 			cfg.Memory.StoragePath = filepath.Dir(cfg.Memory.StoragePath)
 		}
 	}
 
-	// Ensure at least one project path
 	if len(cfg.Context.ProjectPaths) == 0 {
 		cfg.Context.ProjectPaths = []string{"."}
 	}
@@ -125,34 +126,33 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// expandPath expands ~ to home directory and environment variables
 func expandPath(path string) string {
 	if strings.HasPrefix(path, "~/") {
 		if homeDir, err := os.UserHomeDir(); err == nil {
 			path = filepath.Join(homeDir, path[2:])
 		}
 	}
-	// Also expand $HOME style variables
 	path = os.ExpandEnv(path)
 	return path
 }
 
-// Save saves configuration to file
 func (c *Config) Save(path string) error {
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-
 	return os.WriteFile(path, data, 0644)
 }
 
-// GetProjectPaths returns the configured project paths
 func (c *Config) GetProjectPaths() []string {
 	return c.Context.ProjectPaths
+}
+
+// GetProjectRoots returns the multi-project scan roots.
+func (c *Config) GetProjectRoots() []string {
+	return c.Context.ProjectRoots
 }
