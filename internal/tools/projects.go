@@ -3,14 +3,20 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/scopweb/mcp-go-context/internal/memory"
 	"github.com/scopweb/mcp-go-context/internal/projects"
 )
 
-// ListProjectsHandler lists discovered projects from config roots + memory stats.
+// ListProjectsHandler lists discovered projects from the persisted index.
 func ListProjectsHandler(args json.RawMessage, server interface{}) (interface{}, error) {
+	var params struct {
+		Refresh bool `json:"refresh"`
+	}
+	_ = json.Unmarshal(args, &params)
+
 	srv, ok := server.(ServerInterface)
 	if !ok {
 		return createErrorResponse("Server interface error")
@@ -19,10 +25,23 @@ func ListProjectsHandler(args json.RawMessage, server interface{}) (interface{},
 	cfg := srv.GetConfig()
 	roots := []string{}
 	if cfg != nil {
-		roots = cfg.GetProjectPaths() // reuse existing; we will extend later
+		if c, ok := cfg.(interface{ GetProjectRoots() []string }); ok {
+			roots = c.GetProjectRoots()
+		}
+		if len(roots) == 0 {
+			roots = cfg.GetProjectPaths()
+		}
 	}
 
-	discovered := projects.Scan(roots)
+	// Index lives next to memory storage
+	indexPath := filepath.Join(osExpandHome(".mcp-go-context"), "projects.json")
+	if params.Refresh || true { // always ensure index exists
+		_, _ = projects.Refresh(indexPath, roots)
+	}
+	idx, err := projects.Load(indexPath)
+	if err != nil {
+		return createErrorResponse(err.Error())
+	}
 
 	mem := srv.GetMemory()
 	var memStats []memory.ProjectStat
@@ -34,10 +53,10 @@ func ListProjectsHandler(args json.RawMessage, server interface{}) (interface{},
 
 	var b strings.Builder
 	b.WriteString("# Known Projects\n\n")
-	if len(discovered) == 0 {
-		b.WriteString("(no projectRoots configured or none found)\n")
+	if len(idx.Projects) == 0 {
+		b.WriteString("(none indexed yet — set context.projectRoots and call with refresh:true)\n")
 	} else {
-		for _, p := range discovered {
+		for _, p := range idx.Projects {
 			b.WriteString(fmt.Sprintf("- **%s** `%s`", p.Slug, p.Path))
 			if p.HasGit {
 				b.WriteString(" (git)")
@@ -88,8 +107,6 @@ func SwitchContextHandler(args json.RawMessage, server interface{}) (interface{}
 		return createErrorResponse("provide project slug or path")
 	}
 
-	// For now just search memories for that project and return them as context.
-	// Full active-project switch can be added later if the manager supports mutation.
 	results, err := mem.SearchWithProject("", nil, slug)
 	if err != nil {
 		return createErrorResponse(err.Error())
@@ -139,7 +156,6 @@ func ImportClaudeExportHandler(args json.RawMessage, server interface{}) (interf
 		slug = mem.ActiveProject()
 	}
 
-	// Split by blank lines or simple JSON-ish blocks and store as memories.
 	parts := strings.Split(params.Text, "\n\n")
 	stored := 0
 	for i, part := range parts {
@@ -162,4 +178,13 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n] + "..."
+}
+
+func osExpandHome(p string) string {
+	if strings.HasPrefix(p, "~/") || p == "~" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, strings.TrimPrefix(p, "~/"))
+		}
+	}
+	return p
 }
