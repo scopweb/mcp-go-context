@@ -186,33 +186,87 @@ func importFromPath(mem MemoryInterface, path, defaultProject string) (interface
 		}
 		total += storeTextFragments(mem, slug, string(data))
 		projects = append(projects, slug)
+		return textResponse(fmt.Sprintf("Imported %d fragments into '%s'.", total, slug)), nil
+	}
+
+	// Detect Claude Desktop memory export structure
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return createErrorResponse(err.Error())
+	}
+
+	hasProjectsDir := false
+	globalDirs := map[string]bool{"areas": true, "people": true, "topics": true}
+	for _, e := range entries {
+		if e.IsDir() && strings.EqualFold(e.Name(), "projects") {
+			hasProjectsDir = true
+		}
+	}
+
+	if hasProjectsDir {
+		// Standard Claude Desktop export
+		projectsDir := filepath.Join(path, "projects")
+		_ = filepath.WalkDir(projectsDir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || !d.IsDir() || p == projectsDir {
+				return nil
+			}
+			if strings.Count(p, string(filepath.Separator))-strings.Count(projectsDir, string(filepath.Separator)) > 1 {
+				return filepath.SkipDir
+			}
+			slug := strings.ToLower(strings.ReplaceAll(filepath.Base(p), " ", "-"))
+			if slug == "" {
+				slug = memory.InferProject(p)
+			}
+			n := importDirFiles(mem, p, slug)
+			if n > 0 {
+				total += n
+				projects = append(projects, slug)
+			}
+			return filepath.SkipDir
+		})
+
+		// Global categories -> project "global"
+		for name := range globalDirs {
+			dir := filepath.Join(path, name)
+			if st, err := os.Stat(dir); err == nil && st.IsDir() {
+				n := importDirFiles(mem, dir, "global")
+				total += n
+			}
+		}
+
+		// Top-level .md files (preferences.md, profile.md, etc.)
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			if strings.HasSuffix(strings.ToLower(e.Name()), ".md") || strings.HasSuffix(strings.ToLower(e.Name()), ".txt") {
+				data, err := os.ReadFile(filepath.Join(path, e.Name()))
+				if err == nil {
+					total += storeTextFragments(mem, "global", string(data))
+				}
+			}
+		}
+		if total > 0 {
+			projects = append(projects, "global")
+		}
 	} else {
-		// Walk directory: each subdir is treated as a project
+		// Fallback: treat each subdir as a project
 		err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || !d.IsDir() || p == path {
 				return nil
 			}
-			// only one level deep by default
-			if strings.Count(p, string(filepath.Separator)) - strings.Count(path, string(filepath.Separator)) > 1 {
+			if strings.Count(p, string(filepath.Separator))-strings.Count(path, string(filepath.Separator)) > 1 {
 				return filepath.SkipDir
 			}
 			slug := memory.InferProject(p)
 			if slug == "" || slug == "default" {
 				slug = strings.ToLower(filepath.Base(p))
 			}
-			// look for memory files
-			entries, _ := os.ReadDir(p)
-			for _, e := range entries {
-				if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".json") && !strings.HasSuffix(strings.ToLower(e.Name()), ".md") && !strings.HasSuffix(strings.ToLower(e.Name()), ".txt") {
-					continue
-				}
-				data, err := os.ReadFile(filepath.Join(p, e.Name()))
-				if err != nil {
-					continue
-				}
-				total += storeTextFragments(mem, slug, string(data))
+			n := importDirFiles(mem, p, slug)
+			if n > 0 {
+				total += n
+				projects = append(projects, slug)
 			}
-			projects = append(projects, slug)
 			return filepath.SkipDir
 		})
 		if err != nil {
@@ -221,6 +275,29 @@ func importFromPath(mem MemoryInterface, path, defaultProject string) (interface
 	}
 
 	return textResponse(fmt.Sprintf("Imported %d fragments across %d projects: %v", total, len(projects), projects)), nil
+}
+
+func importDirFiles(mem MemoryInterface, dir, slug string) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := strings.ToLower(e.Name())
+		if !strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, ".md") && !strings.HasSuffix(name, ".txt") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		n += storeTextFragments(mem, slug, string(data))
+	}
+	return n
 }
 
 func storeTextFragments(mem MemoryInterface, slug, text string) int {
