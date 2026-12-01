@@ -5,11 +5,19 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Multi-project support**:
+  - Config key `context.projectRoots` to scan multiple directories for projects.
+  - Persisted project index at `~/.mcp-go-context/projects.json`.
+  - New tools:
+    - `list-projects` — lists discovered projects + memory counts.
+    - `switch-context` — switches focus to another project and returns its key memories.
+    - `import-claude-export` — imports text, a file, or a whole directory of Claude Desktop projects (each subfolder becomes a project).
 - New tool `memory-stats`: aggregate memory statistics (sessions, memories, promoted, decisions, usage hits, storage bytes, limits).
 - `fetch-docs` accepts optional `libraryId` to skip the Context7 resolve step, plus `query` as alias for `topic` (closes TECH-02).
 - `dependency-analysis` now tags every dependency with a scope (`root`, `package`, `app`, `service`, `module`) discovered via a bounded manifest walk (nested `apps/`, `services/`, etc.), and groups output by scope (closes TECH-03).
 - Memories auto-link to each other (`related` field): storing a memory links it to up to 5 memories with shared tags (ranked by tag + word overlap), with bidirectional backlinks. `remember-conversation`, `save-decision` and `search-memory` surface the links. Deletes and evictions clean up dangling links.
 - Light index self-healing: cached files are re-analyzed when their mtime changes, and any dependency manifest change (`go.mod`, `package.json`, `pyproject.toml`, `requirements.txt`) forces re-indexing even inside the cooldown window.
+- Pagination helpers (`ParsePage` / `Slice`) for list endpoints (`limit`/`offset` or `page`/`pageSize`).
 
 ### Fixed
 - `internal/memory` test build (duplicate `contains` helper).
@@ -32,6 +40,7 @@ All notable changes to this project will be documented in this file.
 - Full "Suggested for Promotion" section in the web dashboard with one-click promote buttons.
 - Promoted count in stats + "Promoted only" filter.
 - Visual badges for promoted memories.
+- `/api/projects` now also returns the persisted scanner index.
 
 ### Improved
 - **`instructions` field** in the `initialize` response completely rewritten for much better tool discoverability and memory convergence guidance.

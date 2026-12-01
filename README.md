@@ -12,6 +12,7 @@ The project is intended for editor and assistant workflows where it is useful to
 
 - Analyzes project structure, dependencies, and multi-ecosystem workspaces (Go, Node.js, Python)
 - Stores persistent memory between sessions (decisions, fixes, conventions) with automatic linking between related memories
+- **Multi-project navigation**: scan several roots, switch context between projects, and import Claude Desktop exports
 - `get-context` works well even on cold start thanks to bounded git-aware discovery with a self-healing index (mtime + manifest aware)
 - `suggest-promotions` helps discover high-value memories worth keeping long-term
 - Fetches documentation via Context7 with local fallbacks
@@ -64,6 +65,15 @@ go build -o bin/mcp-context-server ./cmd/mcp-context-server
 3. Restart Claude Desktop and start coding.
 
 **Nota importante**: Si usas **Grok Build**, Claude Code, o varios asistentes a la vez, consulta la [guía completa de configuración](website/src/content/docs/guides/configuration.md). Incluye instrucciones detalladas para `.grok/config.toml`, configuración por proyecto y compatibilidad entre herramientas.
+
+## Multi-project workflow
+
+1. Set `context.projectRoots` in config (e.g. `~/dev`, `~/proyectos`).
+2. Call `list-projects` (optionally with `refresh: true`).
+3. Use `switch-context` with a project slug or path to load its memories.
+4. Import a Claude Desktop export with `import-claude-export` (pass `path` to a folder or file).
+
+The index is stored at `~/.mcp-go-context/projects.json`.
 
 ## Workflow Examples
 
@@ -137,6 +147,9 @@ curl "http://localhost:3000/api/quick-context?query=database+migrations&maxToken
 | `memory-stats` | Aggregate memory statistics (counts, usage hits, storage size, limits) |
 | `resume-context` | Recover the shared handoff for a working path |
 | `save-handoff` | Save confirmed work state for another client |
+| `list-projects` | List discovered projects from roots + memory counts |
+| `switch-context` | Switch focus to another project and return its key memories |
+| `import-claude-export` | Import text, file, or directory of Claude Desktop projects |
 
 ## Continuity between applications
 
@@ -160,6 +173,7 @@ When running with `http` or `sse` transport, these endpoints are available:
 | `/api/memories` | GET | List/search memories |
 | `/api/memories/{key}` | GET/DELETE/POST | Get, delete, or promote a specific memory |
 | `/api/suggestions` | GET | Get promotion candidates from the smart heuristic (`suggest-promotions` logic) |
+| `/api/projects` | GET | Memory projects + persisted scanner index |
 | `/api/project-summary` | GET | Lightweight project overview + memory stats (including promoted count) |
 | `/api/quick-context` | GET | On-demand context for a technical query |
 
@@ -213,6 +227,7 @@ Default config (no file needed):
 {
   "context": {
     "projectPaths": ["."],
+    "projectRoots": ["~/dev", "~/proyectos"],
     "ignorePatterns": ["*.log", "*.tmp", "node_modules", ".git", "vendor"]
   },
   "memory": {
@@ -251,6 +266,7 @@ Default config (no file needed):
 - Use `promote-memory` to mark items that should survive beyond the current session.
 - The server is stateless - all memory persists to disk.
 - HTTP API provides lightweight enrichment without MCP overhead.
+- Project index is persisted independently of memory sessions.
 
 ## Documentation
 
