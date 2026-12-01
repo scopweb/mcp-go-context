@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,9 +35,8 @@ func ListProjectsHandler(args json.RawMessage, server interface{}) (interface{},
 		}
 	}
 
-	// Index lives next to memory storage
 	indexPath := filepath.Join(osExpandHome(".mcp-go-context"), "projects.json")
-	if params.Refresh || true { // always ensure index exists
+	if params.Refresh || true {
 		_, _ = projects.Refresh(indexPath, roots)
 	}
 	idx, err := projects.Load(indexPath)
@@ -55,7 +55,7 @@ func ListProjectsHandler(args json.RawMessage, server interface{}) (interface{},
 	var b strings.Builder
 	b.WriteString("# Known Projects\n\n")
 	if len(idx.Projects) == 0 {
-		b.WriteString("(none indexed yet — set context.projectRoots and call with refresh:true)\n")
+		b.WriteString("(none indexed yet — set context.projectRoots)\n")
 	} else {
 		for _, p := range idx.Projects {
 			b.WriteString(fmt.Sprintf("- **%s** `%s`", p.Slug, p.Path))
@@ -130,17 +130,15 @@ func SwitchContextHandler(args json.RawMessage, server interface{}) (interface{}
 	return textResponse(b.String()), nil
 }
 
-// ImportClaudeExportHandler stores plain text or JSON lines from a Claude Desktop memory export.
+// ImportClaudeExportHandler imports from text, a JSON file, or a directory of Claude Desktop projects.
 func ImportClaudeExportHandler(args json.RawMessage, server interface{}) (interface{}, error) {
 	var params struct {
 		Text    string `json:"text"`
+		Path    string `json:"path"` // file or directory
 		Project string `json:"project"`
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
 		return nil, fmt.Errorf("invalid parameters: %w", err)
-	}
-	if strings.TrimSpace(params.Text) == "" {
-		return createErrorResponse("text is required")
 	}
 
 	srv, ok := server.(ServerInterface)
@@ -152,26 +150,94 @@ func ImportClaudeExportHandler(args json.RawMessage, server interface{}) (interf
 		return createErrorResponse("Memory not available")
 	}
 
+	if params.Path != "" {
+		return importFromPath(mem, params.Path, params.Project)
+	}
+
+	if strings.TrimSpace(params.Text) == "" {
+		return createErrorResponse("provide text or path")
+	}
+
 	slug := params.Project
 	if slug == "" {
 		slug = mem.ActiveProject()
 	}
+	stored := storeTextFragments(mem, slug, params.Text)
+	return textResponse(fmt.Sprintf("Imported %d fragments into '%s'.", stored, slug)), nil
+}
 
-	parts := strings.Split(params.Text, "\n\n")
+func importFromPath(mem MemoryInterface, path, defaultProject string) (interface{}, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return createErrorResponse(err.Error())
+	}
+
+	var total int
+	var projects []string
+
+	if !info.IsDir() {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return createErrorResponse(err.Error())
+		}
+		slug := defaultProject
+		if slug == "" {
+			slug = mem.ActiveProject()
+		}
+		total += storeTextFragments(mem, slug, string(data))
+		projects = append(projects, slug)
+	} else {
+		// Walk directory: each subdir is treated as a project
+		err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || !d.IsDir() || p == path {
+				return nil
+			}
+			// only one level deep by default
+			if strings.Count(p, string(filepath.Separator)) - strings.Count(path, string(filepath.Separator)) > 1 {
+				return filepath.SkipDir
+			}
+			slug := memory.InferProject(p)
+			if slug == "" || slug == "default" {
+				slug = strings.ToLower(filepath.Base(p))
+			}
+			// look for memory files
+			entries, _ := os.ReadDir(p)
+			for _, e := range entries {
+				if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".json") && !strings.HasSuffix(strings.ToLower(e.Name()), ".md") && !strings.HasSuffix(strings.ToLower(e.Name()), ".txt") {
+					continue
+				}
+				data, err := os.ReadFile(filepath.Join(p, e.Name()))
+				if err != nil {
+					continue
+				}
+				total += storeTextFragments(mem, slug, string(data))
+			}
+			projects = append(projects, slug)
+			return filepath.SkipDir
+		})
+		if err != nil {
+			return createErrorResponse(err.Error())
+		}
+	}
+
+	return textResponse(fmt.Sprintf("Imported %d fragments across %d projects: %v", total, len(projects), projects)), nil
+}
+
+func storeTextFragments(mem MemoryInterface, slug, text string) int {
+	parts := strings.Split(text, "\n\n")
 	stored := 0
 	for i, part := range parts {
 		part = strings.TrimSpace(part)
-		if part == "" || len(part) < 10 {
+		if part == "" || len(part) < 8 {
 			continue
 		}
 		key := fmt.Sprintf("imported-desktop-%s-%d", slug, i+1)
-		err := mem.StoreWithType(key, part, []string{"imported", "desktop", slug}, "import", "imported from Claude Desktop export", nil)
+		err := mem.StoreWithType(key, part, []string{"imported", "desktop", slug}, "import", "imported from Claude Desktop", nil)
 		if err == nil {
 			stored++
 		}
 	}
-
-	return textResponse(fmt.Sprintf("Imported %d memory fragments into project '%s'.", stored, slug)), nil
+	return stored
 }
 
 func truncate(s string, n int) string {
