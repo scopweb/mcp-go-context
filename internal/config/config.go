@@ -13,6 +13,7 @@ type Config struct {
 	Context   ContextConfig   `json:"context"`
 	Cache     CacheConfig     `json:"cache"`
 	Memory    MemoryConfig    `json:"memory"`
+	Obsidian  ObsidianConfig  `json:"obsidian,omitempty"`
 }
 
 // TransportConfig defines transport settings
@@ -51,6 +52,11 @@ type MemoryConfig struct {
 	MaxSessions    int    `json:"maxSessions"`
 }
 
+// ObsidianConfig defines optional personal vault access
+type ObsidianConfig struct {
+	VaultPath string `json:"vaultPath,omitempty"`
+}
+
 // DefaultConfig returns default configuration
 func DefaultConfig() *Config {
 	homeDir, _ := os.UserHomeDir()
@@ -84,6 +90,7 @@ func DefaultConfig() *Config {
 			SessionTTLDays: 30,
 			MaxSessions:    100,
 		},
+		Obsidian: ObsidianConfig{},
 	}
 }
 
@@ -109,6 +116,7 @@ func Load(path string) (*Config, error) {
 
 	cfg.Memory.StoragePath = expandPath(cfg.Memory.StoragePath)
 	cfg.Cache.Directory = expandPath(cfg.Cache.Directory)
+	cfg.Obsidian.VaultPath = expandPath(cfg.Obsidian.VaultPath)
 	for i, r := range cfg.Context.ProjectRoots {
 		cfg.Context.ProjectRoots[i] = expandPath(r)
 	}
@@ -155,4 +163,9 @@ func (c *Config) GetProjectPaths() []string {
 // GetProjectRoots returns the multi-project scan roots.
 func (c *Config) GetProjectRoots() []string {
 	return c.Context.ProjectRoots
+}
+
+// GetObsidianVaultPath returns the configured personal vault path (may be empty).
+func (c *Config) GetObsidianVaultPath() string {
+	return c.Obsidian.VaultPath
 }
