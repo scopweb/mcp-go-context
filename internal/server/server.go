@@ -558,4 +558,44 @@ func (s *Server) registerTools() {
 		},
 		Handler: tools.ObsidianReadHandler,
 	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "obsidian-write",
+		Description: "Create or overwrite a note in the Obsidian vault",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Relative path inside the vault",
+				},
+				"content": map[string]interface{}{
+					"type":        "string",
+					"description": "Full markdown content",
+				},
+			},
+			"required": []string{"path", "content"},
+		},
+		Handler: tools.ObsidianWriteHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "obsidian-append",
+		Description: "Append content to a note (creates the note if it does not exist)",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Relative path inside the vault",
+				},
+				"content": map[string]interface{}{
+					"type":        "string",
+					"description": "Text to append",
+				},
+			},
+			"required": []string{"path", "content"},
+		},
+		Handler: tools.ObsidianAppendHandler,
+	})
 }

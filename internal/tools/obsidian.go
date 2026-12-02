@@ -130,15 +130,86 @@ func ObsidianReadHandler(args json.RawMessage, server interface{}) (interface{},
 		return createErrorResponse("obsidian.vaultPath not configured")
 	}
 
-	full := filepath.Join(vault, params.Path)
-	if !strings.HasPrefix(filepath.Clean(full), filepath.Clean(vault)) {
-		return createErrorResponse("path escapes vault")
+	full, err := safeVaultPath(vault, params.Path)
+	if err != nil {
+		return createErrorResponse(err.Error())
 	}
 	data, err := os.ReadFile(full)
 	if err != nil {
 		return createErrorResponse(err.Error())
 	}
 	return textResponse(string(data)), nil
+}
+
+// ObsidianWriteHandler creates or overwrites a note.
+func ObsidianWriteHandler(args json.RawMessage, server interface{}) (interface{}, error) {
+	var params struct {
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(args, &params); err != nil || params.Path == "" {
+		return createErrorResponse("path required")
+	}
+
+	srv, ok := server.(ServerInterface)
+	if !ok {
+		return createErrorResponse("Server interface error")
+	}
+	vault := getVaultPath(srv)
+	if vault == "" {
+		return createErrorResponse("obsidian.vaultPath not configured")
+	}
+
+	full, err := safeVaultPath(vault, params.Path)
+	if err != nil {
+		return createErrorResponse(err.Error())
+	}
+	if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+		return createErrorResponse(err.Error())
+	}
+	if err := os.WriteFile(full, []byte(params.Content), 0644); err != nil {
+		return createErrorResponse(err.Error())
+	}
+	return textResponse("Wrote " + params.Path), nil
+}
+
+// ObsidianAppendHandler appends content to a note (creates if missing).
+func ObsidianAppendHandler(args json.RawMessage, server interface{}) (interface{}, error) {
+	var params struct {
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(args, &params); err != nil || params.Path == "" {
+		return createErrorResponse("path required")
+	}
+
+	srv, ok := server.(ServerInterface)
+	if !ok {
+		return createErrorResponse("Server interface error")
+	}
+	vault := getVaultPath(srv)
+	if vault == "" {
+		return createErrorResponse("obsidian.vaultPath not configured")
+	}
+
+	full, err := safeVaultPath(vault, params.Path)
+	if err != nil {
+		return createErrorResponse(err.Error())
+	}
+	if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+		return createErrorResponse(err.Error())
+	}
+
+	f, err := os.OpenFile(full, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return createErrorResponse(err.Error())
+	}
+	defer f.Close()
+
+	if _, err := f.WriteString("\n" + params.Content); err != nil {
+		return createErrorResponse(err.Error())
+	}
+	return textResponse("Appended to " + params.Path), nil
 }
 
 func getVaultPath(srv ServerInterface) string {
@@ -150,4 +221,12 @@ func getVaultPath(srv ServerInterface) string {
 		return c.GetObsidianVaultPath()
 	}
 	return ""
+}
+
+func safeVaultPath(vault, rel string) (string, error) {
+	full := filepath.Join(vault, rel)
+	if !strings.HasPrefix(filepath.Clean(full), filepath.Clean(vault)) {
+		return "", fmt.Errorf("path escapes vault")
+	}
+	return full, nil
 }
