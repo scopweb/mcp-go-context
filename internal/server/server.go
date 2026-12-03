@@ -626,4 +626,55 @@ func (s *Server) registerTools() {
 		},
 		Handler: tools.ImportClaudeCodeHandler,
 	})
+
+	// Write decision to memory + Markdown
+	s.tools.Register(&tools.Tool{
+		Name:        "write-decision",
+		Description: "Stores a technical decision in MCP memory and appends a readable entry to the project's DECISIONS.md under ~/.mcp-go-context/summaries/<slug>/",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"key": map[string]interface{}{
+					"type":        "string",
+					"description": "Unique identifier for this decision",
+				},
+				"content": map[string]interface{}{
+					"type":        "string",
+					"description": "Description of the decision",
+				},
+				"decisionType": map[string]interface{}{
+					"type":        "string",
+					"description": "Type: architecture, fix, approach, tech-debt, security, performance",
+				},
+				"reason": map[string]interface{}{
+					"type":        "string",
+					"description": "Why this decision was made",
+				},
+				"alternatives": map[string]interface{}{
+					"type":        "array",
+					"description": "Alternative approaches considered",
+					"items": map[string]interface{}{"type": "string"},
+				},
+				"tags": map[string]interface{}{
+					"type":        "array",
+					"description": "Additional tags",
+					"items": map[string]interface{}{"type": "string"},
+				},
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Working directory to bind the decision to a project",
+				},
+				"project": map[string]interface{}{
+					"type":        "string",
+					"description": "Explicit project slug",
+				},
+				"summariesDir": map[string]interface{}{
+					"type":        "string",
+					"description": "Override summaries directory (default ~/.mcp-go-context/summaries)",
+				},
+			},
+			"required": []string{"key", "content"},
+		},
+		Handler: tools.WriteDecisionHandler,
+	})
 }
