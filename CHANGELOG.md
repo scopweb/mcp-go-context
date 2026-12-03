@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
     - `list-projects` — lists discovered projects + memory counts.
     - `switch-context` — switches focus to another project and returns its key memories.
     - `import-claude-export` — imports text, a file, or a whole directory of Claude Desktop projects (each subfolder becomes a project).
+    - **`import-claude-code`** — scans `~/.claude/projects/`, extracts auto-memory (`memory/`) and recent session snippets, stores them in MCP memory, and writes readable Markdown summaries under `~/.mcp-go-context/summaries/<slug>/SUMMARY.md`. Any MCP client can then `resume-context` / `search-memory`.
 - New tool `memory-stats`: aggregate memory statistics (sessions, memories, promoted, decisions, usage hits, storage bytes, limits).
 - `fetch-docs` accepts optional `libraryId` to skip the Context7 resolve step, plus `query` as alias for `topic` (closes TECH-02).
 - `dependency-analysis` now tags every dependency with a scope (`root`, `package`, `app`, `service`, `module`) discovered via a bounded manifest walk (nested `apps/`, `services/`, etc.), and groups output by scope (closes TECH-03).
@@ -21,7 +22,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - `internal/memory` test build (duplicate `contains` helper).
-- `InferProject` returned `"c"` for `C:\` on non-Windows hosts (`filepath.ToSlash` is a no-op there).
+- `InferProject` returned `"c"` for `C:\\` on non-Windows hosts (`filepath.ToSlash` is a no-op there).
 
 ### Fase 0: Cold-Start Robustness
 - Major improvements to `get-context` so it works well even without prior `analyze-project` call (addresses TECH-01).
