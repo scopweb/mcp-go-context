@@ -598,4 +598,32 @@ func (s *Server) registerTools() {
 		},
 		Handler: tools.ObsidianAppendHandler,
 	})
+
+	// Claude Code import
+	s.tools.Register(&tools.Tool{
+		Name:        "import-claude-code",
+		Description: "Scans ~/.claude/projects/ (or a given path), extracts auto-memory and recent session snippets, stores them in MCP memory, and writes readable Markdown summaries per project",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Override path to Claude Code projects dir (default ~/.claude/projects)",
+				},
+				"summariesDir": map[string]interface{}{
+					"type":        "string",
+					"description": "Where to write per-project SUMMARY.md files (default ~/.mcp-go-context/summaries)",
+				},
+				"maxSessions": map[string]interface{}{
+					"type":        "integer",
+					"description": "Max session transcripts to sample per project (default 5)",
+				},
+				"project": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional: only import this project slug or encoded name",
+				},
+			},
+		},
+		Handler: tools.ImportClaudeCodeHandler,
+	})
 }
