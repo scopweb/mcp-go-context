@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
     - `switch-context` — switches focus to another project and returns its key memories.
     - `import-claude-export` — imports text, a file, or a whole directory of Claude Desktop projects (each subfolder becomes a project).
     - **`import-claude-code`** — scans `~/.claude/projects/`, extracts auto-memory (`memory/`) and recent session snippets, stores them in MCP memory, and writes readable Markdown summaries under `~/.mcp-go-context/summaries/<slug>/SUMMARY.md`. Any MCP client can then `resume-context` / `search-memory`.
+    - **`write-decision`** — stores a technical decision in MCP memory **and** appends a readable entry to `~/.mcp-go-context/summaries/<slug>/DECISIONS.md`. Complements `save-decision` with a human-readable Markdown trail.
 - New tool `memory-stats`: aggregate memory statistics (sessions, memories, promoted, decisions, usage hits, storage bytes, limits).
 - `fetch-docs` accepts optional `libraryId` to skip the Context7 resolve step, plus `query` as alias for `topic` (closes TECH-02).
 - `dependency-analysis` now tags every dependency with a scope (`root`, `package`, `app`, `service`, `module`) discovered via a bounded manifest walk (nested `apps/`, `services/`, etc.), and groups output by scope (closes TECH-03).
