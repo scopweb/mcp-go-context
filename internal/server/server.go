@@ -677,4 +677,46 @@ func (s *Server) registerTools() {
 		},
 		Handler: tools.WriteDecisionHandler,
 	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "list-projects",
+		Description: "List discovered projects from configured roots and memory counts. Pass refresh:true to rescan.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"refresh": map[string]interface{}{
+					"type":        "boolean",
+					"description": "Rescan context.projectRoots before listing",
+				},
+			},
+		},
+		Handler: tools.ListProjectsHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "switch-context",
+		Description: "Return key memories for a project slug or path. Does not change another client's active project.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"project": map[string]interface{}{"type": "string", "description": "Project slug"},
+				"path":    map[string]interface{}{"type": "string", "description": "Working directory used to infer the slug"},
+			},
+		},
+		Handler: tools.SwitchContextHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "import-claude-export",
+		Description: "Import a Claude Desktop memory export from text, a file, or a directory with projects/, areas/, people/ and topics/.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"text":    map[string]interface{}{"type": "string", "description": "Export text"},
+				"path":    map[string]interface{}{"type": "string", "description": "File or directory to import"},
+				"project": map[string]interface{}{"type": "string", "description": "Target project slug when the export has no project folders"},
+			},
+		},
+		Handler: tools.ImportClaudeExportHandler,
+	})
 }

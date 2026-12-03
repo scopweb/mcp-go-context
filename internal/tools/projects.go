@@ -36,8 +36,10 @@ func ListProjectsHandler(args json.RawMessage, server interface{}) (interface{},
 	}
 
 	indexPath := filepath.Join(osExpandHome(".mcp-go-context"), "projects.json")
-	if params.Refresh || true {
-		_, _ = projects.Refresh(indexPath, roots)
+	if params.Refresh {
+		if _, err := projects.Refresh(indexPath, roots); err != nil {
+			return createErrorResponse(err.Error())
+		}
 	}
 	idx, err := projects.Load(indexPath)
 	if err != nil {
@@ -317,12 +319,6 @@ func storeTextFragments(mem MemoryInterface, slug, text string) int {
 	return stored
 }
 
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "..."
-}
 
 func osExpandHome(p string) string {
 	if strings.HasPrefix(p, "~/") || p == "~" {

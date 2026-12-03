@@ -224,8 +224,17 @@ func getVaultPath(srv ServerInterface) string {
 }
 
 func safeVaultPath(vault, rel string) (string, error) {
-	full := filepath.Join(vault, rel)
-	if !strings.HasPrefix(filepath.Clean(full), filepath.Clean(vault)) {
+	if strings.TrimSpace(rel) == "" || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("path escapes vault")
+	}
+	cleanRel := filepath.Clean(rel)
+	if cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path escapes vault")
+	}
+	root := filepath.Clean(vault)
+	full := filepath.Join(root, cleanRel)
+	back, err := filepath.Rel(root, full)
+	if err != nil || back == ".." || strings.HasPrefix(back, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("path escapes vault")
 	}
 	return full, nil
