@@ -10,10 +10,30 @@ import (
 // WriteProjectIndex regenerates the index note of a project. It is the
 // entry point of the project inside the vault.
 func (v *Vault) WriteProjectIndex(project string) error {
-	notes, err := v.List(Filter{Project: project, Limit: 500})
-	if err != nil {
-		return err
+	return v.WriteProjectIndexes([]string{project})
+}
+
+// WriteProjectIndexes regenerates the index notes of several projects with a
+// single scan of the vault. The index links every note of the project, so a
+// conversation imported without a refreshed index stays an orphan.
+func (v *Vault) WriteProjectIndexes(projects []string) error {
+	if len(projects) == 0 {
+		return nil
 	}
+	// The notes are read again from the disk: the index of a long running
+	// process may be older than the notes written by another one.
+	v.idx.ForceRefresh(v.root)
+	for _, project := range projects {
+		if err := v.writeProjectIndex(project); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeProjectIndex writes the index note of one project.
+func (v *Vault) writeProjectIndex(project string) error {
+	notes := v.listNotes(Filter{Project: project, Limit: 500})
 	sections := map[string][]*Note{}
 	for _, note := range notes {
 		key := note.Meta.Type

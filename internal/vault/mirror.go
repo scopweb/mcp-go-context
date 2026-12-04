@@ -64,6 +64,11 @@ func (v *Vault) MirrorMemory(rec memory.MirrorRecord) error {
 		notePath = DecisionNotePath(rec.Project, rec.Key)
 	}
 
+	// The note links to the index of the project, so it has to exist.
+	if err := v.ensureProjectIndex(rec.Project); err != nil {
+		return err
+	}
+
 	meta := Meta{
 		ID:      "memory:" + safeSegment(rec.Project) + ":" + rec.Key,
 		Title:   rec.Key,
@@ -130,9 +135,14 @@ type HandoffRecord = continuity.HandoffRecord
 
 // MirrorHandoff writes the note that mirrors a handoff.
 func (v *Vault) MirrorHandoff(rec continuity.HandoffRecord) error {
+	// The note links to the index of the project, so it has to exist.
+	if err := v.ensureProjectIndex(rec.ProjectID); err != nil {
+		return err
+	}
+
 	meta := Meta{
 		ID:      "handoff:" + safeSegment(rec.ProjectID) + ":" + rec.HandoffID,
-		Title:   rec.HandoffID,
+		Title:   handoffTitle(rec),
 		Type:    TypeHandoff,
 		Project: rec.ProjectID,
 		Client:  rec.SourceClient,
@@ -190,6 +200,11 @@ type ConversationRecord struct {
 
 // MirrorConversation writes the note of an imported conversation.
 func (v *Vault) MirrorConversation(rec ConversationRecord) error {
+	// The note links to the index of the project, so it has to exist.
+	if err := v.ensureProjectIndex(rec.Project); err != nil {
+		return err
+	}
+
 	meta := Meta{
 		ID:      "conversation:" + safeSegment(rec.Client) + ":" + rec.ID,
 		Title:   rec.Title,
@@ -202,8 +217,57 @@ func (v *Vault) MirrorConversation(rec ConversationRecord) error {
 	if !rec.UpdatedAt.IsZero() {
 		meta.Created = rec.UpdatedAt
 	}
-	note := &Note{Meta: meta, Body: rec.Content}
+
+	var body strings.Builder
+	body.WriteString(rec.Content)
+	if rec.Project != "" {
+		body.WriteString("\n## Enlaces\n\n")
+		body.WriteString("- [[" + strings.TrimSuffix(ProjectIndexPath(rec.Project), ".md") + "]]\n")
+	}
+
+	note := &Note{Meta: meta, Body: body.String()}
 	return v.Write(ConversationNotePath(rec.Client, rec.Project, rec.Date, rec.ID), note)
+}
+
+// handoffTitle builds a descriptive title for the note of a handoff. The
+// objective says what the work was about, the identifier alone ("main") does
+// not.
+func handoffTitle(rec continuity.HandoffRecord) string {
+	title := strings.TrimSpace(rec.Objective)
+	if title == "" {
+		title = strings.TrimSpace(rec.NextStep)
+	}
+	if title == "" {
+		title = "Handoff " + rec.HandoffID
+	}
+	title = strings.Join(strings.Fields(title), " ")
+	if len(title) > 90 {
+		title = strings.TrimSpace(title[:90]) + "…"
+	}
+	return title
+}
+
+// ensureProjectIndex creates the index note of a project when it is missing,
+// so the links of the mirrored notes never point to a note that does not exist.
+func (v *Vault) ensureProjectIndex(project string) error {
+	if strings.TrimSpace(project) == "" {
+		return nil
+	}
+	if v.Exists(ProjectIndexPath(project)) {
+		return nil
+	}
+	var body strings.Builder
+	body.WriteString("# " + project + "\n\n")
+	body.WriteString("> Índice generado automáticamente.\n\n")
+	meta := Meta{
+		ID:      "index:" + safeSegment(project),
+		Title:   project,
+		Type:    TypeIndex,
+		Project: project,
+		Source:  "mcp-vault",
+		Tags:    []string{"indice"},
+	}
+	return v.Write(ProjectIndexPath(project), &Note{Meta: meta, Body: body.String()})
 }
 
 func writeList(body *strings.Builder, title string, items []string) {

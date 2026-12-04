@@ -314,6 +314,12 @@ type Filter struct {
 // List returns the notes matching the filter, newest first.
 func (v *Vault) List(filter Filter) ([]*Note, error) {
 	v.idx.Refresh(v.root)
+	return v.listNotes(filter), nil
+}
+
+// listNotes returns the notes matching the filter without rescanning the
+// vault. Bulk writers use it after they already know the state.
+func (v *Vault) listNotes(filter Filter) []*Note {
 	notes := v.idx.Notes()
 	out := make([]*Note, 0, len(notes))
 	for _, note := range notes {
@@ -329,7 +335,7 @@ func (v *Vault) List(filter Filter) ([]*Note, error) {
 		}
 		return out[i].Path < out[j].Path
 	})
-	return paginate(out, filter.Limit, filter.Offset), nil
+	return paginate(out, filter.Limit, filter.Offset)
 }
 
 func matchFilter(note *Note, f Filter) bool {

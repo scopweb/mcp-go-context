@@ -12,6 +12,7 @@ import argparse
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -100,7 +101,7 @@ def main() -> int:
             }, "remember-conversation"),
             ("save-handoff", {
                 "path": args.path,
-                "handoffId": "smoke-test",
+                "handoffId": f"smoke-test-{int(time.time())}",
                 "objective": "Prueba de humo del handoff",
                 "nextStep": "Verificar la nota de handoff en la bóveda",
                 "pending": ["comprobar la nota"],
@@ -128,6 +129,15 @@ def main() -> int:
         # Limpieza: la prueba no debe dejar residuos.
         client.call("delete-memory", {"key": "smoke-test-memoria"})
         client.call("obsidian-delete", {"path": "10-Proyectos/mcp-go-context/Handoffs/smoke-test.md"})
+        # Un handoff en conflicto genera una nota aparte: también se borra.
+        listed = client.call("vault-list", {"type": "handoff", "limit": 50})
+        for line in listed.splitlines():
+            marker = "`"
+            if marker not in line:
+                continue
+            note = line.split(marker)[1]
+            if "/smoke-test" in note and note.endswith(".md"):
+                client.call("obsidian-delete", {"path": note})
         print("--  limpieza de los artefactos de prueba hecha")
 
     finally:

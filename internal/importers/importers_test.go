@@ -64,8 +64,9 @@ func TestImportClaudeCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List() failed: %v", err)
 	}
-	if len(notes) != 2 {
-		t.Fatalf("expected 2 vault notes, got %d", len(notes))
+	// conversation + auto memory + index of the project
+	if len(notes) != 3 {
+		t.Fatalf("expected 3 vault notes, got %d", len(notes))
 	}
 
 	found := false
@@ -110,8 +111,9 @@ func TestImportClaudeCodeIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List() failed: %v", err)
 	}
-	if len(notes) != 1 {
-		t.Fatalf("expected 1 note after 3 imports, got %d", len(notes))
+	// conversation + index of the project
+	if len(notes) != 2 {
+		t.Fatalf("expected 2 notes after 3 imports, got %d", len(notes))
 	}
 }
 
@@ -139,18 +141,33 @@ func TestImportMiniMax(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List() failed: %v", err)
 	}
-	if len(notes) != 1 {
-		t.Fatalf("expected 1 note, got %d", len(notes))
+	// conversation + index of the project
+	if len(notes) != 2 {
+		t.Fatalf("expected 2 notes, got %d", len(notes))
 	}
-	body := notes[0].Body
+	var conversation *vault.Note
+	for _, note := range notes {
+		if note.Meta.Type == vault.TypeConversation {
+			conversation = note
+			break
+		}
+	}
+	if conversation == nil {
+		t.Fatal("no conversation note was created")
+	}
+	body := conversation.Body
 	if !strings.Contains(body, "Quiero revisar el informe") {
 		t.Fatalf("body missing the user message:\n%s", body)
 	}
 	if strings.Contains(body, "ignorar") {
 		t.Fatalf("body should not contain system messages:\n%s", body)
 	}
-	if notes[0].Meta.Project != "miapp" {
-		t.Fatalf("project = %q", notes[0].Meta.Project)
+	if conversation.Meta.Project != "miapp" {
+		t.Fatalf("project = %q", conversation.Meta.Project)
+	}
+	// The conversation links to the index of its project.
+	if !strings.Contains(body, "[["+strings.TrimSuffix(vault.ProjectIndexPath("miapp"), ".md")+"]]") {
+		t.Fatalf("conversation should link to the project index:\n%s", body)
 	}
 }
 

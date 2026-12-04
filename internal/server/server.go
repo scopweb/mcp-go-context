@@ -323,6 +323,14 @@ func (s *Server) registerTools() {
 					"type":        "integer",
 					"description": "Maximum tokens to return",
 				},
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Project path that scopes the files and the memories (default: configured project paths)",
+				},
+				"projectId": map[string]interface{}{
+					"type":        "string",
+					"description": "Project identity that scopes the memories",
+				},
 			},
 			"required": []string{"query"},
 		},
@@ -409,6 +417,10 @@ func (s *Server) registerTools() {
 				"onlyDirect": map[string]interface{}{
 					"type":        "boolean",
 					"description": "Only analyze direct dependencies",
+				},
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Project path to analyze (default: configured project paths)",
 				},
 			},
 		},

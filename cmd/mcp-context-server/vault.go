@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -56,9 +57,11 @@ func printVaultUsage() {
 commands:
   import    import the memory of the local clients (claude-code, claude-desktop, minimax, all)
   search    full text search over the vault
+  brief    wake-up brief of a project: identity, handoff, decisions and notes
   stats     statistics of the vault
   reindex   rebuild the search index
   sync      mirror the memory store into the vault and refresh the indexes
+  prune     remove the notes of a client or a project
 
 flags (common):
   --config <file>   configuration file (default: ~/.mcp-go-context/config.json)`)
@@ -130,6 +133,7 @@ func runVaultImport(args []string) int {
 
 	total := 0
 	failed := false
+	projects := map[string]bool{}
 	for _, name := range order {
 		if *client != "all" && *client != name {
 			continue
@@ -141,6 +145,9 @@ func runVaultImport(args []string) int {
 			continue
 		}
 		total += result.Stats.Notes
+		for _, project := range result.Projects {
+			projects[project] = true
+		}
 		fmt.Printf("%-16s conversations=%d notes=%d memories=%d preferences=%d projects=%d skipped=%d\n",
 			name, result.Stats.Conversations, result.Stats.Notes, result.Stats.Memories,
 			result.Stats.Preferences, result.Stats.Projects, result.Stats.Skipped)
@@ -149,6 +156,16 @@ func runVaultImport(args []string) int {
 		}
 	}
 	if !*dryRun && v != nil {
+		// The index of every project links its notes, so the imported
+		// conversations stop being orphans.
+		names := make([]string, 0, len(projects))
+		for project := range projects {
+			names = append(names, project)
+		}
+		sort.Strings(names)
+		if err := v.WriteProjectIndexes(names); err != nil {
+			fmt.Fprintf(os.Stderr, "vault import: project indexes: %v\n", err)
+		}
 		if err := v.WriteHome(); err != nil {
 			fmt.Fprintf(os.Stderr, "vault import: home note: %v\n", err)
 		}
@@ -303,15 +320,27 @@ func runVaultSync(args []string) int {
 		fmt.Fprintf(os.Stderr, "vault sync: %v\n", err)
 		return 1
 	}
-	for projectID := range projects {
-		if err := v.WriteProjectIndex(projectID); err != nil {
-			fmt.Fprintf(os.Stderr, "vault sync: index %s: %v\n", projectID, err)
+	// The index of every project of the vault is refreshed, not only the ones
+	// with memories: the imported conversations need it to stop being orphans.
+	if *project == "" {
+		if stats, statsErr := v.Stats(); statsErr == nil {
+			for projectID := range stats.ByProject {
+				projects[projectID] = true
+			}
 		}
+	}
+	names := make([]string, 0, len(projects))
+	for projectID := range projects {
+		names = append(names, projectID)
+	}
+	sort.Strings(names)
+	if err := v.WriteProjectIndexes(names); err != nil {
+		fmt.Fprintf(os.Stderr, "vault sync: indexes: %v\n", err)
 	}
 	if err := v.WriteHome(); err != nil {
 		fmt.Fprintf(os.Stderr, "vault sync: home: %v\n", err)
 	}
-	fmt.Printf("mirrored=%d projects=%d\n", mirrored, len(projects))
+	fmt.Printf("mirrored=%d projects=%d\n", mirrored, len(names))
 	return 0
 }
 
@@ -368,6 +397,24 @@ func runVaultBrief(args []string) int {
 			fmt.Printf("\n## Notas de la bóveda\n\n")
 			for _, hit := range hits {
 				fmt.Printf("- %s — %s\n", hit.Note.Path, hit.Note.Title)
+			}
+		}
+	} else {
+		// Without a topic the brief lists the latest notes of the project.
+		notes, err := v.List(vault.Filter{Project: view.Project.ID, Limit: *limit * 2})
+		if err == nil && len(notes) > 0 {
+			fmt.Printf("\n## Notas de la bóveda\n\n")
+			listed := 0
+			for _, note := range notes {
+				// The index of the project is the entry point, not a memory.
+				if note.Meta.Type == vault.TypeIndex {
+					continue
+				}
+				fmt.Printf("- %s — %s\n", note.Path, note.Title)
+				listed++
+				if listed >= *limit {
+					break
+				}
 			}
 		}
 	}

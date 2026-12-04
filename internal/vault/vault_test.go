@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/scopweb/mcp-go-context/internal/continuity"
 	"github.com/scopweb/mcp-go-context/internal/memory"
 )
 
@@ -243,6 +244,70 @@ func TestBacklinksAndOrphans(t *testing.T) {
 		if orphan == "10-Proyectos/x/Memoria/objetivo.md" {
 			t.Fatal("objetivo should not be an orphan")
 		}
+	}
+}
+
+func TestMirrorCreatesProjectIndexAndLinks(t *testing.T) {
+	v := newTestVault(t)
+	plain := memory.MirrorRecord{Key: "nota-simple", Content: "contenido", Project: "teowin"}
+	if err := v.MirrorMemory(plain); err != nil {
+		t.Fatalf("MirrorMemory() failed: %v", err)
+	}
+
+	// The index of the project exists, so the link of the note is not broken.
+	if !v.Exists(ProjectIndexPath("teowin")) {
+		t.Fatalf("project index %s was not created", ProjectIndexPath("teowin"))
+	}
+
+	if err := v.MirrorConversation(ConversationRecord{
+		Client:  "claude-code",
+		Project: "teowin",
+		ID:      "abc",
+		Title:   "Sesión",
+		Date:    "2026-12-04",
+		Content: "contenido de la conversación",
+	}); err != nil {
+		t.Fatalf("MirrorConversation() failed: %v", err)
+	}
+	conversation := ConversationNotePath("claude-code", "teowin", "2026-12-04", "abc")
+	raw, err := v.ReadRaw(conversation)
+	if err != nil {
+		t.Fatalf("ReadRaw() failed: %v", err)
+	}
+	if !strings.Contains(raw, "[[10-Proyectos/teowin/Indice]]") {
+		t.Fatalf("conversation does not link to the project index:\n%s", raw)
+	}
+
+	// The index lists the notes of the project, so they are not orphans.
+	if err := v.WriteProjectIndexes([]string{"teowin"}); err != nil {
+		t.Fatalf("WriteProjectIndexes() failed: %v", err)
+	}
+	orphans := v.Orphans()
+	for _, orphan := range orphans {
+		if orphan == conversation {
+			t.Fatal("the conversation should not be an orphan")
+		}
+	}
+}
+
+func TestMirrorHandoffUsesDescriptiveTitle(t *testing.T) {
+	v := newTestVault(t)
+	if err := v.MirrorHandoff(continuity.HandoffRecord{
+		ProjectID: "teowin",
+		HandoffID: "main",
+		Objective: "Valorar el presupuesto por la vía B",
+	}); err != nil {
+		t.Fatalf("MirrorHandoff() failed: %v", err)
+	}
+	raw, err := v.ReadRaw(HandoffNotePath("teowin", "main"))
+	if err != nil {
+		t.Fatalf("ReadRaw() failed: %v", err)
+	}
+	if !strings.Contains(raw, "title: Valorar el presupuesto por la vía B") {
+		t.Fatalf("handoff title is not descriptive:\n%s", raw)
+	}
+	if !strings.Contains(raw, "[[10-Proyectos/teowin/Indice]]") {
+		t.Fatalf("handoff does not link to the project index:\n%s", raw)
 	}
 }
 

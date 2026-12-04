@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -62,6 +63,11 @@ func ImportClaudeCodeHandler(args json.RawMessage, server interface{}) (interfac
 	if err != nil {
 		return createErrorResponse(err.Error())
 	}
+	if !opts.DryRun && v != nil {
+		if err := v.WriteProjectIndexes(result.Projects); err != nil {
+			return createErrorResponse(err.Error())
+		}
+	}
 	return textResponse(formatImportResult(result)), nil
 }
 
@@ -83,6 +89,11 @@ func ImportClaudeDesktopHandler(args json.RawMessage, server interface{}) (inter
 	})
 	if err != nil {
 		return createErrorResponse(err.Error())
+	}
+	if !params.DryRun && v != nil {
+		if err := v.WriteProjectIndexes(result.Projects); err != nil {
+			return createErrorResponse(err.Error())
+		}
 	}
 	return textResponse(formatImportResult(result)), nil
 }
@@ -114,6 +125,11 @@ func ImportMiniMaxHandler(args json.RawMessage, server interface{}) (interface{}
 	result, err := importers.ImportMiniMax(v, mem, opts)
 	if err != nil {
 		return createErrorResponse(err.Error())
+	}
+	if !opts.DryRun && v != nil {
+		if err := v.WriteProjectIndexes(result.Projects); err != nil {
+			return createErrorResponse(err.Error())
+		}
 	}
 	return textResponse(formatImportResult(result)), nil
 }
@@ -158,6 +174,7 @@ func ImportAllHandler(args json.RawMessage, server interface{}) (interface{}, er
 		}},
 	}
 	total := 0
+	projects := map[string]bool{}
 	for _, runner := range runners {
 		result, err := runner.fn()
 		if err != nil {
@@ -172,10 +189,30 @@ func ImportAllHandler(args json.RawMessage, server interface{}) (interface{}, er
 		b.WriteString(fmt.Sprintf("- Omitidos: %d\n", result.Stats.Skipped))
 		b.WriteString(fmt.Sprintf("- Duración: %s\n\n", result.Duration.Round(time.Millisecond)))
 		total += result.Stats.Notes
+		for _, project := range result.Projects {
+			projects[project] = true
+		}
 	}
 	if !opts.DryRun && v != nil {
+		// The index of every project is refreshed, not only the ones of the
+		// import: the imported conversations stop being orphans and the
+		// indexes stay consistent with the notes on the disk.
+		names := make([]string, 0, len(projects))
+		for project := range projects {
+			names = append(names, project)
+		}
+		if stats, statsErr := v.Stats(); statsErr == nil {
+			for project := range stats.ByProject {
+				names = append(names, project)
+			}
+		}
+		names = dedupeStrings(names)
+		sort.Strings(names)
+		if err := v.WriteProjectIndexes(names); err != nil {
+			return createErrorResponse(err.Error())
+		}
 		if err := v.WriteHome(); err == nil {
-			b.WriteString("Bóveda actualizada (Inicio.md regenerado).\n")
+			b.WriteString("Bóveda actualizada (índices de proyecto e Inicio.md regenerados).\n")
 		}
 	}
 	b.WriteString(fmt.Sprintf("\nTotal de notas: %d.\n", total))

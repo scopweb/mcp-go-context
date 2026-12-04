@@ -136,6 +136,11 @@ func ResumeContextHandler(args json.RawMessage, server interface{}) (interface{}
 
 // vaultContext adds the notes of the vault that match the current session.
 func vaultContext(server interface{}, projectID, query, depth string) string {
+	// Without a project identity the vault would show notes of other
+	// projects, which is worse than showing nothing.
+	if strings.TrimSpace(projectID) == "" {
+		return ""
+	}
 	v, err := vaultOf(server)
 	if err != nil {
 		return ""
@@ -145,12 +150,14 @@ func vaultContext(server interface{}, projectID, query, depth string) string {
 		limit = 10
 	}
 	var b strings.Builder
+	shown := map[string]bool{}
 
 	if query != "" {
 		hits, err := v.Search(query, vault.Filter{Project: projectID}, limit)
 		if err == nil && len(hits) > 0 {
 			b.WriteString("\n## Vault matches\n\n")
 			for _, hit := range hits {
+				shown[hit.Note.Path] = true
 				b.WriteString("- `" + hit.Note.Path + "` — " + hit.Note.Title)
 				if hit.Snippet != "" {
 					b.WriteString(": " + oneLine(truncateText(hit.Snippet, 200)))
@@ -160,11 +167,28 @@ func vaultContext(server interface{}, projectID, query, depth string) string {
 		}
 	}
 
-	notes, err := v.List(vault.Filter{Project: projectID, Limit: limit})
+	notes, err := v.List(vault.Filter{Project: projectID, Limit: limit * 3})
 	if err == nil && len(notes) > 0 {
-		b.WriteString("\n## Vault notes\n\n")
+		var extra []string
 		for _, note := range notes {
-			b.WriteString("- `" + note.Path + "` — " + note.Title + "\n")
+			// The index of the project is the entry point, not a memory.
+			if note.Meta.Type == vault.TypeIndex {
+				continue
+			}
+			// Notes already shown as a match are not repeated.
+			if shown[note.Path] {
+				continue
+			}
+			extra = append(extra, "- `"+note.Path+"` — "+note.Title)
+			if len(extra) >= limit {
+				break
+			}
+		}
+		if len(extra) > 0 {
+			b.WriteString("\n## Vault notes\n\n")
+			for _, line := range extra {
+				b.WriteString(line + "\n")
+			}
 		}
 	}
 	return b.String()

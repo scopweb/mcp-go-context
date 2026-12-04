@@ -26,7 +26,9 @@ type ServerInterface interface {
 type AnalyzerInterface interface {
 	AnalyzeProject(string, int) (*analyzer.ProjectStructure, error)
 	GetRelevantContext(string, []string, int) (string, error)
+	GetRelevantContextAt(string, string, []string, int) (string, error)
 	AnalyzeDependencies(bool) ([]analyzer.Dependency, error)
+	AnalyzeDependenciesAt(string, bool) ([]analyzer.Dependency, error)
 	GetRecentlyChangedFiles(string, int) ([]analyzer.ChangedFile, error)
 	EnsureLightIndex(int, time.Duration) // Fase 0: bounded cold-start indexing
 	IsLightIndexed() bool
@@ -177,6 +179,8 @@ func GetContextHandler(args json.RawMessage, server interface{}) (interface{}, e
 		Query     string   `json:"query"`
 		Files     []string `json:"files"`
 		MaxTokens int      `json:"maxTokens"`
+		Path      string   `json:"path"`
+		ProjectID string   `json:"projectId"`
 	}
 
 	if err := json.Unmarshal(args, &params); err != nil {
@@ -195,12 +199,19 @@ func GetContextHandler(args json.RawMessage, server interface{}) (interface{}, e
 	analyzer := srv.GetAnalyzer()
 	memory := srv.GetMemory()
 
+	// The path scopes both the memory and the files: without it the answer
+	// would mix the project of the caller with the configured one.
+	projectID, err := resolveProject(server, params.Path, params.ProjectID, false)
+	if err != nil {
+		projectID = ""
+	}
+
 	var context strings.Builder
 	context.WriteString(fmt.Sprintf("# Context for: %s\n\n", params.Query))
 
 	// Add relevant memory
 	if memory != nil {
-		memories, err := memory.Search(params.Query, []string{})
+		memories, err := memory.SearchWithProject(params.Query, []string{}, projectID)
 		if err == nil && len(memories) > 0 {
 			context.WriteString("## Relevant Memory\n\n")
 			for i := 0; i < min(3, len(memories)); i++ {
@@ -217,7 +228,7 @@ func GetContextHandler(args json.RawMessage, server interface{}) (interface{}, e
 		if remaining < 0 {
 			remaining = 0
 		}
-		fileContext, err := analyzer.GetRelevantContext(params.Query, params.Files, remaining)
+		fileContext, err := analyzer.GetRelevantContextAt(params.Path, params.Query, params.Files, remaining)
 		if err == nil {
 			context.WriteString(fileContext)
 		}
@@ -318,9 +329,10 @@ func RememberConversationHandler(args json.RawMessage, server interface{}) (inte
 // DependencyAnalysisHandler - Complete dependency analysis
 func DependencyAnalysisHandler(args json.RawMessage, server interface{}) (interface{}, error) {
 	var params struct {
-		IncludeTransitive bool `json:"includeTransitive"`
-		OnlyDirect        bool `json:"onlyDirect"`
-		SuggestDocs       bool `json:"suggestDocs"`
+		IncludeTransitive bool   `json:"includeTransitive"`
+		OnlyDirect        bool   `json:"onlyDirect"`
+		SuggestDocs       bool   `json:"suggestDocs"`
+		Path              string `json:"path"`
 	}
 
 	if err := json.Unmarshal(args, &params); err != nil {
@@ -337,7 +349,7 @@ func DependencyAnalysisHandler(args json.RawMessage, server interface{}) (interf
 		return createErrorResponse("Analyzer not available")
 	}
 
-	deps, err := analyzerSvc.AnalyzeDependencies(params.IncludeTransitive && !params.OnlyDirect)
+	deps, err := analyzerSvc.AnalyzeDependenciesAt(params.Path, params.IncludeTransitive && !params.OnlyDirect)
 	if err != nil {
 		return createErrorResponse(fmt.Sprintf("Dependency analysis failed: %v", err))
 	}

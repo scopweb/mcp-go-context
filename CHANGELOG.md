@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.1] - 2026-12-04
+
+### Added
+- `get-context` and `dependency-analysis` accept a `path` parameter that scopes the answer to a concrete project: the files come from that root and the memories from that project, instead of the paths configured in the server.
+- The import and the sync regenerate the index of **every** project of the vault, not only the ones with memories, so the imported conversations are linked and stop being orphans.
+- `vault brief` without a query lists the latest notes of the project (the index note is left out).
+
+### Fixed
+- `analyze-project` reported the dependencies of the project configured in the server instead of the analysed one. It now reads the manifests of the requested path.
+- `get-context` returned files of the configured project instead of the requested one.
+- The `pyproject.toml` parser read `pytest>=7.0` as the package `pytest>` and `spellcheck[autocorrect>=2.0]` with the brackets inside the version. It now splits the requirement at its operator, understands the extras, the PEP 621 arrays of several lines and the inline tables.
+- `resume-context` showed notes of other projects when the caller had no project identity, repeated the matches in the list of notes and listed the project index as if it were a memory.
+- The note of a handoff was titled with its identifier (`default`). It is now titled with the objective of the work.
+- The mirrored notes linked to an index note that did not exist. The index of the project is created when it is missing, and the imported conversations link to it.
+- The light index timestamp could stay the same when the system clock returned the same reading twice, which made the cooldown and the manifest check unreliable.
+- The smoke test left the handoff of the previous run behind and reported a conflict on every repetition.
+
 ## [1.3.0] - 2026-12-04
 
 ### Added

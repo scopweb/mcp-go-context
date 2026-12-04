@@ -194,9 +194,9 @@ curl "http://localhost:3000/api/quick-context?query=database+migrations&maxToken
 
 | Tool | Purpose |
 |------|---------|
-| `analyze-project` | Full project structure, dependencies, key files |
-| `get-context` | Query-specific context from project + memory (works well even on cold start) |
-| `dependency-analysis` | All dependencies with scope grouping (root/package/app/service/module) and recommendations; finds nested manifests in monorepos |
+| `analyze-project` | Full project structure, dependencies, key files of the given `path` |
+| `get-context` | Query-specific context from project + memory (works well even on cold start); `path` scopes the files and the memories to one project |
+| `dependency-analysis` | All dependencies with scope grouping (root/package/app/service/module) and recommendations; finds nested manifests in monorepos; `path` scopes the analysis |
 | `changed-files-context` | Context from recent git commits |
 | `fetch-docs` | Documentation via Context7 (optional `libraryId` skips resolution) with local fallback |
 | `remember-conversation` | Store any memory with tags (auto-links to related memories) |

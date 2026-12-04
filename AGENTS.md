@@ -29,6 +29,9 @@ MCP server in Go (stdio/http/sse) for project analysis, persistent memory, a sha
 - **Zero external dependencies** — stdlib only. Do not add deps without strong reason; `go.mod` intentionally has no `require` block.
 - The vault mirrors every memory write: `memory.Manager.SetMirror` and `continuity.Service.SetMirror` are wired in `server.New`. A failing mirror never breaks the JSON store.
 - Bulk writes (import, sync) must run inside `Vault.Batch`/`BeginBatch`/`EndBatch`, otherwise the index is serialised once per note.
+- The tools that work on a project (`analyze-project`, `get-context`, `dependency-analysis`) take a `path`: without it they use the paths configured in the server. A tool must never mix files or memories of two projects.
+- The index note of a project (`10-Proyectos/<proyecto>/Indice.md`) is the entry point of the project: it links every note, so a note without it is an orphan. `WriteProjectIndexes` regenerates them.
+- The system clock can return the same reading twice in a row: the light index timestamp is forced to move forward, otherwise the cooldown and the manifest check are unreliable.
 - `go.md` at repo root is a stale leftover, not a real file — ignore it.
 - Tests are hermetic: memory tests use `t.TempDir()`, no network required (`fetch-docs` has local fallback).
 - Docs drift: README and CONTRIBUTING occasionally lag the code — trust `Makefile`, `main.go` flags, and `server.go` registration over prose.

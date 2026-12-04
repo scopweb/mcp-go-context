@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -286,6 +287,117 @@ dependencies = ["requests>=2.31.0", "numpy", "pydantic<3"]
 	}
 }
 
+func TestAnalyzeDependenciesAtIgnoresConfiguredPaths(t *testing.T) {
+	configured := t.TempDir()
+	if err := writeFile(filepath.Join(configured, "pyproject.toml"), "[project]\ndependencies = [\"pytest>=7.0\"]\n"); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if err := writeFile(filepath.Join(target, "go.mod"), "module example.com/x\n\ngo 1.21\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &ProjectAnalyzer{
+		config: config.ContextConfig{ProjectPaths: []string{configured}},
+		cache:  make(map[string]*FileInfo),
+	}
+
+	deps, err := a.AnalyzeDependenciesAt(target, false)
+	if err != nil {
+		t.Fatalf("AnalyzeDependenciesAt() failed: %v", err)
+	}
+	for _, dep := range deps {
+		if dep.Name == "pytest" {
+			t.Fatalf("dependencies of another project leaked: %+v", deps)
+		}
+	}
+
+	// The configured paths keep reporting their own dependencies.
+	own, err := a.AnalyzeDependencies(false)
+	if err != nil {
+		t.Fatalf("AnalyzeDependencies() failed: %v", err)
+	}
+	found := false
+	for _, dep := range own {
+		if dep.Name == "pytest" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected the configured project dependencies, got %+v", own)
+	}
+}
+
+func TestGetRelevantContextAtOnlyUsesTheGivenRoot(t *testing.T) {
+	other := t.TempDir()
+	if err := writeFile(filepath.Join(other, "otro.go"), "package otro\n"); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if err := writeFile(filepath.Join(target, "main.go"), "package main\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &ProjectAnalyzer{
+		config: config.ContextConfig{ProjectPaths: []string{other}},
+		cache:  make(map[string]*FileInfo),
+	}
+
+	out, err := a.GetRelevantContextAt(target, "main", nil, 4000)
+	if err != nil {
+		t.Fatalf("GetRelevantContextAt() failed: %v", err)
+	}
+	if strings.Contains(out, "otro.go") {
+		t.Fatalf("context leaked files of another project:\n%s", out)
+	}
+	if !strings.Contains(out, "main.go") {
+		t.Fatalf("context missing the files of the requested root:\n%s", out)
+	}
+}
+
+func TestParsePyprojectConstraints(t *testing.T) {
+	content := `[project]
+dependencies = [
+    "pytest>=7.0",
+    "spellcheck[autocorrect>=2.0]",
+    "numpy",
+]
+`
+	tmpDir := t.TempDir()
+	pyprojectPath := filepath.Join(tmpDir, "pyproject.toml")
+	if err := writeFile(pyprojectPath, content); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &ProjectAnalyzer{config: config.ContextConfig{}}
+	deps, err := a.parsePyproject(pyprojectPath, false)
+	if err != nil {
+		t.Fatalf("parsePyproject() failed: %v", err)
+	}
+	if len(deps) != 3 {
+		t.Fatalf("expected 3 dependencies, got %d: %+v", len(deps), deps)
+	}
+
+	want := map[string]string{
+		"pytest":     ">=7.0",
+		"spellcheck": ">=2.0",
+		"numpy":      "any",
+	}
+	for _, dep := range deps {
+		expected, ok := want[dep.Name]
+		if !ok {
+			t.Fatalf("unexpected dependency %+v", dep)
+		}
+		if dep.Version != expected {
+			t.Errorf("%s version = %q, want %q", dep.Name, dep.Version, expected)
+		}
+		delete(want, dep.Name)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing dependencies: %v", want)
+	}
+}
+
 func TestParseChangedFilesNameStatus(t *testing.T) {
 	a := &ProjectAnalyzer{}
 	files := a.parseChangedFiles("A\tnew.go\nM\tinternal/app.go\nR100\told.go\tnewer.go\nD\tdead.go\n")
@@ -329,7 +441,7 @@ func TestFindRelevantFiles(t *testing.T) {
 		LastModified: 0,
 	}
 
-	results := a.findRelevantFiles("main")
+	results := a.findRelevantFiles("main", "")
 	if len(results) == 0 {
 		t.Fatal("expected at least one result for 'main' query")
 	}
@@ -350,7 +462,7 @@ func TestFindRelevantFilesWithScore(t *testing.T) {
 		Path: "/test/gin-server.go",
 	}
 
-	results := a.findRelevantFiles("gin")
+	results := a.findRelevantFiles("gin", "")
 	if len(results) == 0 {
 		t.Fatal("expected at least one result for 'gin' query")
 	}

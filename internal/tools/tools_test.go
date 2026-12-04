@@ -10,14 +10,17 @@ import (
 
 	"github.com/scopweb/mcp-go-context/internal/analyzer"
 	"github.com/scopweb/mcp-go-context/internal/memory"
+	"github.com/scopweb/mcp-go-context/internal/vault"
 )
 
 type fakeServer struct {
 	analyzer AnalyzerInterface
 	memory   MemoryInterface
+	vault    *vault.Vault
 }
 
 func (f fakeServer) GetAnalyzer() AnalyzerInterface { return f.analyzer }
+func (f fakeServer) GetVault() *vault.Vault         { return f.vault }
 func (f fakeServer) GetMemory() MemoryInterface     { return f.memory }
 func (f fakeServer) GetConfig() ConfigInterface     { return fakeConfig{} }
 
@@ -40,7 +43,15 @@ func (f fakeAnalyzer) GetRelevantContext(string, []string, int) (string, error) 
 	return f.context, nil
 }
 
+func (f fakeAnalyzer) GetRelevantContextAt(string, string, []string, int) (string, error) {
+	return f.context, nil
+}
+
 func (f fakeAnalyzer) AnalyzeDependencies(bool) ([]analyzer.Dependency, error) {
+	return f.deps, nil
+}
+
+func (f fakeAnalyzer) AnalyzeDependenciesAt(string, bool) ([]analyzer.Dependency, error) {
 	return f.deps, nil
 }
 
@@ -102,6 +113,45 @@ func (f fakeMemory) SuggestForPromotion(int) ([]*memory.Memory, error) { return 
 func (f fakeMemory) ListMemories(int, string) ([]*memory.Memory, error) { return nil, nil }
 
 func (f fakeMemory) Stats() memory.Stats { return memory.Stats{ActiveProject: "test"} }
+
+func TestVaultContextNeedsAProject(t *testing.T) {
+	v, err := vault.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("vault.New() failed: %v", err)
+	}
+	if err := v.Write("10-Proyectos/otro/Memoria/o.md", &vault.Note{
+		Meta: vault.Meta{Title: "memoria de otro proyecto", Type: vault.TypeMemory, Project: "otro"},
+		Body: "contenido",
+	}); err != nil {
+		t.Fatalf("Write() failed: %v", err)
+	}
+	if err := v.Write("10-Proyectos/mio/Memoria/m.md", &vault.Note{
+		Meta: vault.Meta{Title: "memoria del proyecto", Type: vault.TypeMemory, Project: "mio"},
+		Body: "contenido",
+	}); err != nil {
+		t.Fatalf("Write() failed: %v", err)
+	}
+
+	server := fakeServer{vault: v}
+
+	// Without a project identity the vault would show notes of other projects.
+	if out := vaultContext(server, "", "contenido", ""); out != "" {
+		t.Fatalf("expected no vault context without a project, got:\n%s", out)
+	}
+
+	out := vaultContext(server, "mio", "contenido", "")
+	if !strings.Contains(out, "memoria del proyecto") {
+		t.Fatalf("expected the notes of the project:\n%s", out)
+	}
+	if strings.Contains(out, "memoria de otro proyecto") {
+		t.Fatalf("notes of another project leaked:\n%s", out)
+	}
+	// The index of the project is not listed as a memory and the matches are
+	// not repeated in the list of notes.
+	if strings.Contains(out, "Indice") {
+		t.Fatalf("the index of the project should not be listed:\n%s", out)
+	}
+}
 
 func TestAnalyzeProjectHandlerUsesConcreteTypes(t *testing.T) {
 	server := fakeServer{

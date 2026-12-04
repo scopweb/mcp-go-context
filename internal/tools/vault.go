@@ -404,15 +404,42 @@ func VaultSyncHandler(args json.RawMessage, server interface{}) (interface{}, er
 		}
 	}
 
+	names := make([]string, 0, len(projects))
 	for project := range projects {
-		if err := v.WriteProjectIndex(project); err != nil {
-			return createErrorResponse(err.Error())
+		names = append(names, project)
+	}
+	// The index of every project of the vault is refreshed, not only the ones
+	// with memories: the imported conversations need it to stop being orphans.
+	if params.Project == "" {
+		if stats, statsErr := v.Stats(); statsErr == nil {
+			for project := range stats.ByProject {
+				names = append(names, project)
+			}
 		}
+	}
+	names = dedupeStrings(names)
+	sort.Strings(names)
+	if err := v.WriteProjectIndexes(names); err != nil {
+		return createErrorResponse(err.Error())
 	}
 	if err := v.WriteHome(); err != nil {
 		return createErrorResponse(err.Error())
 	}
-	return textResponse(fmt.Sprintf("Vault synchronised: %d memories mirrored, %d project indexes refreshed.", mirrored, len(projects))), nil
+	return textResponse(fmt.Sprintf("Vault synchronised: %d memories mirrored, %d project indexes refreshed.", mirrored, len(names))), nil
+}
+
+// dedupeStrings removes the repeated values of a list.
+func dedupeStrings(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	return out
 }
 
 func sortedMapKeys(m map[string]int) []string {

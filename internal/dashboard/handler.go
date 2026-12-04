@@ -1018,6 +1018,7 @@ func (h *Handler) handleQuickContext(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	context = fmt.Sprintf("# Context for: %s\n\n%s", query, context)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"query":     query,

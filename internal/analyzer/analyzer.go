@@ -33,8 +33,10 @@ type ProjectAnalyzer struct {
 	// Light index state for cold-start optimization (Fase 0)
 	lightIndexed    bool
 	lightIndexedAt  time.Time
-	recentlyChanged map[string]bool  // basenames of files changed in recent git commits
-	manifestMtimes  map[string]int64 // known dependency manifests -> last seen mtime
+	lastIndexAt     time.Time            // last index timestamp, always strictly increasing
+	rootIndexedAt   map[string]time.Time // root set -> last light index time
+	recentlyChanged map[string]bool      // basenames of files changed in recent git commits
+	manifestMtimes  map[string]int64     // known dependency manifests -> last seen mtime
 }
 
 // FileInfo contains information about a file
@@ -163,9 +165,11 @@ func (a *ProjectAnalyzer) AnalyzeProject(rootPath string, depth int) (*ProjectSt
 		return nil, fmt.Errorf("failed to walk directory: %w", err)
 	}
 
-	// Analyze dependencies if Go project
+	// Analyze dependencies of the analysed project only. The configured
+	// project paths may point to a different repository, so the scope has to
+	// follow the path that was requested.
 	if a.config.AutoDetectDeps {
-		deps, err := a.AnalyzeDependencies(false)
+		deps, err := a.AnalyzeDependenciesAt(absPath, false)
 		if err == nil {
 			ps.Dependencies = deps
 		}
@@ -231,10 +235,26 @@ func (a *ProjectAnalyzer) analyzeGoFile(path string, info *FileInfo) error {
 
 // GetRelevantContext retrieves context relevant to a query
 func (a *ProjectAnalyzer) GetRelevantContext(query string, files []string, maxTokens int) (string, error) {
+	return a.relevantContext("", query, files, maxTokens)
+}
+
+// GetRelevantContextAt retrieves context relevant to a query from an explicit
+// root. When rootPath is empty the configured project paths are used.
+func (a *ProjectAnalyzer) GetRelevantContextAt(rootPath, query string, files []string, maxTokens int) (string, error) {
+	absRoot := ""
+	if strings.TrimSpace(rootPath) != "" {
+		if abs, err := filepath.Abs(rootPath); err == nil {
+			absRoot = abs
+		}
+	}
+	return a.relevantContext(absRoot, query, files, maxTokens)
+}
+
+// relevantContext builds the context answer. When absRoot is not empty the
+// files come from that root only, so the answer never mixes projects.
+func (a *ProjectAnalyzer) relevantContext(absRoot, query string, files []string, maxTokens int) (string, error) {
 	var context strings.Builder
 	tokenCount := 0
-
-	context.WriteString(fmt.Sprintf("# Context for: %s\n\n", query))
 
 	// If specific files requested
 	if len(files) > 0 {
@@ -253,10 +273,17 @@ func (a *ProjectAnalyzer) GetRelevantContext(query string, files []string, maxTo
 	} else {
 		// Find relevant files based on query
 		// Fase 0: Ensure we have a light index on cold start (bounded + git-aware)
-		a.EnsureLightIndex(DefaultLightIndexMaxFiles, DefaultLightIndexMaxDuration)
+		if absRoot != "" {
+			a.ensureLightIndexFor([]string{absRoot}, DefaultLightIndexMaxFiles, DefaultLightIndexMaxDuration)
+		} else {
+			a.EnsureLightIndex(DefaultLightIndexMaxFiles, DefaultLightIndexMaxDuration)
+		}
 
-		relevantFiles := a.findRelevantFiles(query)
+		relevantFiles := a.findRelevantFiles(query, absRoot)
 		for _, file := range relevantFiles {
+			if absRoot != "" && !isUnderRoot(file.Path, absRoot) {
+				continue
+			}
 			content, err := a.getFileContext(file.Path, remainingChars(maxTokens, tokenCount))
 			if err != nil || content == "" {
 				continue
@@ -273,10 +300,26 @@ func (a *ProjectAnalyzer) GetRelevantContext(query string, files []string, maxTo
 	return context.String(), nil
 }
 
+// isUnderRoot reports whether path lives inside root.
+func isUnderRoot(path, root string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // EnsureLightIndex performs a bounded, git-aware light index of the project.
 // This makes get-context useful on cold start without requiring analyze-project.
 // It prioritizes recently changed files (via git) and limits work by file count and time.
 func (a *ProjectAnalyzer) EnsureLightIndex(maxFiles int, maxDuration time.Duration) {
+	a.ensureLightIndexFor(a.config.ProjectPaths, maxFiles, maxDuration)
+}
+
+// ensureLightIndexFor indexes the given roots. The cooldown is tracked per root
+// set, so indexing an explicit project never reuses the state of another one
+// and never mixes files of different repositories.
+func (a *ProjectAnalyzer) ensureLightIndexFor(paths []string, maxFiles int, maxDuration time.Duration) {
 	if maxFiles <= 0 {
 		maxFiles = 300
 	}
@@ -290,8 +333,30 @@ func (a *ProjectAnalyzer) EnsureLightIndex(maxFiles int, maxDuration time.Durati
 		a.ResetLightIndex()
 	}
 
-	// Avoid re-indexing too frequently
-	if a.lightIndexed && time.Since(a.lightIndexedAt) < LightIndexCooldown {
+	roots := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			continue
+		}
+		roots = append(roots, abs)
+	}
+	if len(roots) == 0 {
+		return
+	}
+
+	key := strings.Join(roots, "|")
+	configured := key == a.configuredRootKey()
+
+	// Avoid re-indexing too frequently (the cooldown is per root set).
+	if configured {
+		if a.lightIndexed && time.Since(a.lightIndexedAt) < LightIndexCooldown {
+			return
+		}
+	} else if last, ok := a.rootIndexedAt[key]; ok && time.Since(last) < LightIndexCooldown {
 		return
 	}
 
@@ -299,15 +364,14 @@ func (a *ProjectAnalyzer) EnsureLightIndex(maxFiles int, maxDuration time.Durati
 	filesIndexed := 0
 
 	// Phase 1: Git-first — index recently changed files immediately (highest value for context)
-	for _, projectPath := range a.config.ProjectPaths {
-		changed, err := a.GetRecentlyChangedFiles(projectPath, 8)
+	for _, absRoot := range roots {
+		changed, err := a.GetRecentlyChangedFiles(absRoot, 8)
 		if err == nil && len(changed) > 0 {
 			for _, cf := range changed {
 				if filesIndexed >= maxFiles || time.Since(start) > maxDuration {
 					break
 				}
 				// Build full path
-				absRoot, _ := filepath.Abs(projectPath)
 				fullPath := filepath.Join(absRoot, cf.Path)
 				if _, err := os.Stat(fullPath); err == nil {
 					if info, err := a.analyzeFile(fullPath); err == nil {
@@ -324,14 +388,9 @@ func (a *ProjectAnalyzer) EnsureLightIndex(maxFiles int, maxDuration time.Durati
 	}
 
 	// Phase 2: Bounded walk for the rest of the project (if we still have budget)
-	for _, projectPath := range a.config.ProjectPaths {
+	for _, absPath := range roots {
 		if filesIndexed >= maxFiles || time.Since(start) > maxDuration {
 			break
-		}
-
-		absPath, err := filepath.Abs(projectPath)
-		if err != nil {
-			continue
 		}
 
 		_ = filepath.WalkDir(absPath, func(path string, d fs.DirEntry, err error) error {
@@ -371,9 +430,37 @@ func (a *ProjectAnalyzer) EnsureLightIndex(maxFiles int, maxDuration time.Durati
 		})
 	}
 
-	a.refreshManifestMtimes()
-	a.lightIndexed = true
-	a.lightIndexedAt = time.Now()
+	a.refreshManifestMtimesFor(roots)
+	now := time.Now()
+	// The system clock can return the same reading twice in a row, so the
+	// timestamp is forced to move forward: the cooldown window and the
+	// manifest check depend on it being strictly increasing.
+	if !a.lastIndexAt.IsZero() && !now.After(a.lastIndexAt) {
+		now = a.lastIndexAt.Add(time.Nanosecond)
+	}
+	a.lastIndexAt = now
+	if configured {
+		a.lightIndexed = true
+		a.lightIndexedAt = now
+	} else {
+		if a.rootIndexedAt == nil {
+			a.rootIndexedAt = make(map[string]time.Time)
+		}
+		a.rootIndexedAt[key] = now
+	}
+}
+
+// configuredRootKey returns the key of the configured project paths.
+func (a *ProjectAnalyzer) configuredRootKey() string {
+	roots := make([]string, 0, len(a.config.ProjectPaths))
+	for _, p := range a.config.ProjectPaths {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			continue
+		}
+		roots = append(roots, abs)
+	}
+	return strings.Join(roots, "|")
 }
 
 // manifestsChanged reports whether any known dependency manifest changed
@@ -391,14 +478,25 @@ func (a *ProjectAnalyzer) manifestsChanged() bool {
 // refreshManifestMtimes records the mtimes of all discovered dependency
 // manifests so later EnsureLightIndex calls can cheaply detect changes.
 func (a *ProjectAnalyzer) refreshManifestMtimes() {
+	a.refreshManifestMtimesFor(nil)
+}
+
+// refreshManifestMtimesFor records the mtimes of the manifests found under the
+// given roots. With no roots the configured project paths are used.
+func (a *ProjectAnalyzer) refreshManifestMtimesFor(roots []string) {
 	if a.manifestMtimes == nil {
 		a.manifestMtimes = make(map[string]int64)
 	}
-	for _, projectPath := range a.config.ProjectPaths {
-		absPath, err := filepath.Abs(projectPath)
-		if err != nil {
-			continue
+	if len(roots) == 0 {
+		for _, projectPath := range a.config.ProjectPaths {
+			absPath, err := filepath.Abs(projectPath)
+			if err != nil {
+				continue
+			}
+			roots = append(roots, absPath)
 		}
+	}
+	for _, absPath := range roots {
 		for _, m := range a.findManifests(absPath) {
 			if stat, err := os.Stat(m.path); err == nil {
 				a.manifestMtimes[m.path] = stat.ModTime().Unix()
@@ -412,14 +510,31 @@ func (a *ProjectAnalyzer) quickDiscovery() {
 	a.EnsureLightIndex(DefaultLightIndexMaxFiles, DefaultLightIndexMaxDuration)
 }
 
-// AnalyzeDependencies analyzes project dependencies
+// AnalyzeDependencies analyzes project dependencies of the configured paths.
 func (a *ProjectAnalyzer) AnalyzeDependencies(includeTransitive bool) ([]Dependency, error) {
+	return a.analyzeDependenciesIn(a.config.ProjectPaths, includeTransitive)
+}
+
+// AnalyzeDependenciesAt analyzes the dependencies of an explicit root. The
+// configured project paths are ignored so the result never mixes projects.
+func (a *ProjectAnalyzer) AnalyzeDependenciesAt(rootPath string, includeTransitive bool) ([]Dependency, error) {
+	if strings.TrimSpace(rootPath) == "" {
+		return a.analyzeDependenciesIn(a.config.ProjectPaths, includeTransitive)
+	}
+	return a.analyzeDependenciesIn([]string{rootPath}, includeTransitive)
+}
+
+// analyzeDependenciesIn reads the manifests of the given roots.
+func (a *ProjectAnalyzer) analyzeDependenciesIn(paths []string, includeTransitive bool) ([]Dependency, error) {
 	var deps []Dependency
 
-	// FASE 3 FIX: Iterate over all ProjectPaths for multi-ecosystem/monorepo support
-	for _, projectPath := range a.config.ProjectPaths {
+	// FASE 3 FIX: Iterate over all roots for multi-ecosystem/monorepo support
+	for _, projectPath := range paths {
 		absPath, err := filepath.Abs(projectPath)
 		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(absPath); err != nil {
 			continue
 		}
 
@@ -654,112 +769,351 @@ func (a *ProjectAnalyzer) parsePyproject(path string, includeTransitive bool) ([
 	var deps []Dependency
 
 	// Simple TOML parsing for common dependency sections.
-	// Supports PEP 621 `[project] dependencies = [...]` and table-based formats.
-	lines := strings.Split(content, "\n")
+	// Supports PEP 621 `[project] dependencies = [...]` (inline or multiline)
+	// and table based formats such as `[tool.poetry.dependencies]`.
+	section := ""
+	var array strings.Builder
+	inArray := false
 
-	inProjectSection := false
-	inDeps := false
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
+	addArray := func(raw string) {
+		content := arrayContent(raw)
+		if content == "" {
+			return
+		}
+		for _, item := range splitTopLevel(content, ',') {
+			name, version := parsePyprojectEntry(item)
+			if name == "" {
+				continue
+			}
+			deps = append(deps, Dependency{
+				Name:    name,
+				Version: version,
+				Type:    "direct",
+				Path:    path,
+			})
+		}
+	}
+
+	for _, rawLine := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(rawLine)
+
+		if inArray {
+			array.WriteString(line)
+			array.WriteString(" ")
+			// The array is closed by its own bracket: a bracket inside a
+			// quoted entry ("pkg[extra]") does not close it.
+			if arrayComplete(array.String()) {
+				addArray(array.String())
+				array.Reset()
+				inArray = false
+			}
+			continue
+		}
+
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 
-		if line == "[project]" {
-			inProjectSection = true
-			inDeps = false
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			section = strings.ToLower(strings.Trim(line, "[]"))
 			continue
 		}
 
-		// Detect dependency sections
-		if strings.HasPrefix(line, "[project.dependencies]") ||
-			strings.HasPrefix(line, "[tool.poetry.dependencies]") ||
-			strings.HasPrefix(line, "[project.optional-dependencies]") ||
-			strings.HasPrefix(line, "[tool pdm.dev-dependencies]") {
-			inProjectSection = false
-			inDeps = true
+		key, value, op, ok := splitAtEquals(line)
+		if !ok {
 			continue
 		}
 
-		// End of section
-		if strings.HasPrefix(line, "[") {
-			inProjectSection = false
-			inDeps = false
-			continue
-		}
-
-		if inProjectSection && strings.HasPrefix(line, "dependencies = [") {
-			for _, dep := range parsePyprojectArray(line) {
-				deps = append(deps, Dependency{
-					Name:    dep.Name,
-					Version: dep.Version,
-					Type:    "direct",
-					Path:    path,
-				})
-			}
-			continue
-		}
-
-		if inDeps {
-			// Parse dependency line (format: package-name = "version" or package-name>=version)
-			if idx := strings.Index(line, "="); idx > 0 {
-				name := strings.TrimSpace(line[:idx])
-				name = strings.ReplaceAll(name, "\"", "")
-				name = strings.ReplaceAll(name, "'", "")
-
-				rest := strings.TrimSpace(line[idx+1:])
-				version := strings.TrimSpace(rest)
-				version = strings.ReplaceAll(version, "\"", "")
-				version = strings.ReplaceAll(version, "'", "")
-
-				// Clean name (remove extras like [extra])
-				if idx := strings.Index(name, "["); idx > 0 {
-					name = name[:idx]
+		if section == "project" && key == "dependencies" {
+			if strings.HasPrefix(value, "[") {
+				array.Reset()
+				array.WriteString(value)
+				array.WriteString(" ")
+				if arrayComplete(array.String()) {
+					addArray(array.String())
+					array.Reset()
+				} else {
+					inArray = true
 				}
-
-				deps = append(deps, Dependency{
-					Name:    name,
-					Version: version,
-					Type:    "direct",
-					Path:    path,
-				})
 			}
+			continue
+		}
+
+		if isPyprojectDepsSection(section) {
+			name := key
+			if idx := strings.Index(name, "["); idx > 0 {
+				name = name[:idx]
+			}
+			if name == "" {
+				continue
+			}
+			version := tomlValueVersion(value)
+			if op != "=" {
+				version = op + version
+			}
+			deps = append(deps, Dependency{
+				Name:    name,
+				Version: version,
+				Type:    "direct",
+				Path:    path,
+			})
+			continue
 		}
 	}
 
 	return deps, nil
 }
 
-func parsePyprojectArray(line string) []Dependency {
-	start := strings.Index(line, "[")
-	end := strings.LastIndex(line, "]")
-	if start < 0 || end <= start {
-		return nil
+// isPyprojectDepsSection reports whether a TOML table holds dependency
+// entries of the "name = constraint" form.
+func isPyprojectDepsSection(section string) bool {
+	switch section {
+	case "project.dependencies",
+		"project.optional-dependencies",
+		"tool.poetry.dependencies",
+		"tool.poetry.dev-dependencies",
+		"tool.pdm.dev-dependencies",
+		"tool.uv.dev-dependencies":
+		return true
 	}
-
-	rawItems := strings.Split(line[start+1:end], ",")
-	deps := make([]Dependency, 0, len(rawItems))
-	for _, item := range rawItems {
-		item = strings.Trim(strings.TrimSpace(item), "\"'")
-		if item == "" {
-			continue
-		}
-
-		name, version := splitRequirement(item)
-		deps = append(deps, Dependency{Name: name, Version: version})
-	}
-
-	return deps
+	return false
 }
 
-func splitRequirement(req string) (string, string) {
-	operators := []string{"==", ">=", "<=", "~=", "!=", ">", "<"}
-	for _, op := range operators {
-		if idx := strings.Index(req, op); idx >= 0 {
-			return strings.TrimSpace(req[:idx]), strings.TrimSpace(req[idx:])
+// tomlValueVersion extracts the version constraint of a TOML value such as
+// ">=1.0", "^2.0" or {version = "1.0", optional = true}.
+func tomlValueVersion(value string) string {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(value, "{") {
+		inner := value
+		idx := strings.Index(strings.ToLower(inner), "version")
+		if idx < 0 {
+			return ""
+		}
+		inner = inner[idx+len("version"):]
+		inner = strings.TrimSpace(inner)
+		inner = strings.TrimPrefix(inner, "=")
+		inner = strings.TrimSpace(inner)
+		if cut := strings.Index(inner, ","); cut >= 0 {
+			inner = inner[:cut]
+		}
+		return strings.Trim(strings.TrimSpace(inner), "\"'")
+	}
+	return strings.Trim(strings.TrimSpace(value), "\"'")
+}
+
+// arrayComplete reports whether the array opened in the text is closed. The
+// brackets inside a quoted entry ("pkg[extra]") do not count.
+func arrayComplete(raw string) bool {
+	start := strings.Index(raw, "[")
+	if start < 0 {
+		return false
+	}
+	depth := 0
+	var quote rune
+	for _, r := range raw[start:] {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '"' || r == '\'':
+			quote = r
+		case r == '[':
+			depth++
+		case r == ']':
+			depth--
+			if depth == 0 {
+				return true
+			}
 		}
 	}
-	return strings.TrimSpace(req), "any"
+	return false
+}
+
+// arrayContent returns the content of the first array of the text.
+func arrayContent(raw string) string {
+	start := strings.Index(raw, "[")
+	if start < 0 {
+		return ""
+	}
+	depth := 0
+	var quote rune
+	for i, r := range raw[start:] {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '"' || r == '\'':
+			quote = r
+		case r == '[':
+			depth++
+		case r == ']':
+			depth--
+			if depth == 0 {
+				return raw[start+1 : start+i]
+			}
+		}
+	}
+	return ""
+}
+
+// splitTopLevel splits a string by sep ignoring separators inside brackets or
+// quotes, so "a[x,y],b" yields two items.
+func splitTopLevel(s string, sep rune) []string {
+	var out []string
+	depth := 0
+	var quote rune
+	start := 0
+	for i, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '"' || r == '\'':
+			quote = r
+		case r == '[' || r == '(':
+			depth++
+		case r == ']' || r == ')':
+			if depth > 0 {
+				depth--
+			}
+		case r == sep && depth == 0:
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	out = append(out, s[start:])
+	return out
+}
+
+// splitAtEquals splits a requirement or TOML entry at its constraint
+// separator. It returns the left side, the right side and the operator that
+// precedes the separator ("" when there is none, "=" for a plain assignment).
+func splitAtEquals(s string) (string, string, string, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", "", "", false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] != '=' {
+			continue
+		}
+		opStart := i
+		if i > 0 {
+			switch s[i-1] {
+			case '<', '>', '~', '!':
+				opStart = i - 1
+			}
+		}
+		op := ""
+		valueStart := i + 1
+		if opStart < i {
+			op = s[opStart : i+1]
+		} else if valueStart < len(s) && s[valueStart] == '=' {
+			op = "=="
+			valueStart++
+		} else {
+			op = "="
+		}
+		left := strings.TrimSpace(s[:opStart])
+		right := strings.TrimSpace(s[valueStart:])
+		if left == "" {
+			return "", "", "", false
+		}
+		return left, right, op, true
+	}
+	return strings.TrimSpace(s), "", "", false
+}
+
+// splitAtOperator splits a requirement that carries no '=' such as
+// "pydantic<3" into its name and its constraint.
+func splitAtOperator(s string) (string, string, bool) {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '<', '>', '^', '~', '*':
+			return strings.TrimSpace(s[:i]), strings.TrimSpace(s[i:]), true
+		}
+	}
+	return s, "", false
+}
+
+// constraintOf returns the version constraint found in a fragment such as
+// ">=1.0", "^2.0" or "autocorrect>=2.0". Empty means "no constraint".
+func constraintOf(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.Trim(s, "\"'")
+	if s == "" {
+		return ""
+	}
+	for _, op := range []string{"==", ">=", "<=", "~=", "!=", ">", "<"} {
+		if idx := strings.Index(s, op); idx >= 0 {
+			return strings.TrimSpace(s[idx:])
+		}
+	}
+	if c := s[0]; c == '^' || c == '~' || c == '*' {
+		return s
+	}
+	if s[0] >= '0' && s[0] <= '9' {
+		return s
+	}
+	return ""
+}
+
+// parsePyprojectEntry parses one dependency entry of a pyproject.toml array.
+// Supported shapes:
+//
+//	"pytest>=7.0"                   -> pytest, >=7.0
+//	"pytest==7.0"                   -> pytest, ==7.0
+//	"pydantic<3"                    -> pydantic, <3
+//	"numpy"                         -> numpy, any
+//	"spellcheck[autocorrect>=2.0]"  -> spellcheck, >=2.0
+func parsePyprojectEntry(entry string) (string, string) {
+	entry = strings.TrimSpace(entry)
+	entry = strings.Trim(entry, "\"'")
+	if entry == "" {
+		return "", ""
+	}
+
+	name := entry
+	extras := ""
+	rest := ""
+
+	if open := strings.Index(entry, "["); open > 0 {
+		name = entry[:open]
+		end := strings.Index(entry[open:], "]")
+		if end < 0 {
+			// No closing bracket: everything after it are extras.
+			extras = entry[open+1:]
+		} else {
+			extras = entry[open+1 : open+end]
+			rest = strings.TrimSpace(entry[open+end+1:])
+		}
+	}
+
+	version := ""
+	if left, right, op, ok := splitAtEquals(name); ok {
+		name = left
+		if op == "=" {
+			version = constraintOf(right)
+		} else {
+			version = op + strings.TrimSpace(right)
+		}
+	} else if left, op, ok := splitAtOperator(name); ok {
+		name = left
+		version = op
+	}
+	if version == "" && rest != "" {
+		version = constraintOf(rest)
+	}
+	if version == "" && extras != "" {
+		version = constraintOf(extras)
+	}
+	if version == "" {
+		version = "any"
+	}
+	return strings.TrimSpace(name), strings.TrimSpace(version)
 }
 
 // parseRequirements parses requirements.txt for Python dependencies
@@ -790,56 +1144,23 @@ func (a *ProjectAnalyzer) parseRequirements(path string, includeTransitive bool)
 			continue
 		}
 
+		// Inline comments ("pkg==1.0  # comment")
+		if idx := strings.Index(line, " #"); idx > 0 {
+			line = strings.TrimSpace(line[:idx])
+		}
+
 		// Parse package==version or package>=version style
-		var name, version string
-
-		if idx := strings.Index(line, "=="); idx >= 0 {
-			parts := strings.SplitN(line, "==", 2)
-			name = strings.TrimSpace(parts[0])
-			version = "==" + strings.TrimSpace(parts[1])
-		} else if idx := strings.Index(line, ">="); idx >= 0 {
-			parts := strings.SplitN(line, ">=", 2)
-			name = strings.TrimSpace(parts[0])
-			version = ">=" + strings.TrimSpace(parts[1])
-		} else if idx := strings.Index(line, "<="); idx >= 0 {
-			parts := strings.SplitN(line, "<=", 2)
-			name = strings.TrimSpace(parts[0])
-			version = "<=" + strings.TrimSpace(parts[1])
-		} else if idx := strings.Index(line, "~="); idx >= 0 {
-			parts := strings.SplitN(line, "~=", 2)
-			name = strings.TrimSpace(parts[0])
-			version = "~=" + strings.TrimSpace(parts[1])
-		} else if idx := strings.Index(line, "!="); idx >= 0 {
-			parts := strings.SplitN(line, "!=", 2)
-			name = strings.TrimSpace(parts[0])
-			version = "!=" + strings.TrimSpace(parts[1])
-		} else if idx := strings.Index(line, ">"); idx >= 0 {
-			parts := strings.SplitN(line, ">", 2)
-			name = strings.TrimSpace(parts[0])
-			version = ">" + strings.TrimSpace(parts[1])
-		} else if idx := strings.Index(line, "<"); idx >= 0 {
-			parts := strings.SplitN(line, "<", 2)
-			name = strings.TrimSpace(parts[0])
-			version = "<" + strings.TrimSpace(parts[1])
-		} else {
-			// No version specified
-			name = line
-			version = "any"
+		name, version := parsePyprojectEntry(line)
+		if name == "" {
+			continue
 		}
 
-		// Clean package name (remove [extra] notation)
-		if idx := strings.Index(name, "["); idx > 0 {
-			name = name[:idx]
-		}
-
-		if name != "" {
-			deps = append(deps, Dependency{
-				Name:    name,
-				Version: version,
-				Type:    "direct",
-				Path:    path,
-			})
-		}
+		deps = append(deps, Dependency{
+			Name:    name,
+			Version: version,
+			Type:    "direct",
+			Path:    path,
+		})
 	}
 
 	return deps, scanner.Err()
@@ -859,7 +1180,7 @@ func (a *ProjectAnalyzer) shouldIgnore(path string) bool {
 	return false
 }
 
-func (a *ProjectAnalyzer) findRelevantFiles(query string) []*FileInfo {
+func (a *ProjectAnalyzer) findRelevantFiles(query, root string) []*FileInfo {
 	var relevant []*FileInfo
 	queryLower := strings.ToLower(query)
 
@@ -899,9 +1220,13 @@ func (a *ProjectAnalyzer) findRelevantFiles(query string) []*FileInfo {
 
 	// Apply additional git history boost when possible (uses GetGitInfo)
 	if len(relevant) > 0 {
-		// Use first project path as reference
-		if len(a.config.ProjectPaths) > 0 {
-			a.boostFromGit(relevant, a.config.ProjectPaths[0])
+		// Use the requested root as reference, falling back to the configured one
+		ref := root
+		if ref == "" && len(a.config.ProjectPaths) > 0 {
+			ref = a.config.ProjectPaths[0]
+		}
+		if ref != "" {
+			a.boostFromGit(relevant, ref)
 		}
 	}
 
@@ -1060,6 +1385,7 @@ func (a *ProjectAnalyzer) GetRecentlyChangedFiles(rootPath string, commitCount i
 func (a *ProjectAnalyzer) ResetLightIndex() {
 	a.lightIndexed = false
 	a.lightIndexedAt = time.Time{}
+	a.rootIndexedAt = nil
 	a.recentlyChanged = nil
 }
 
