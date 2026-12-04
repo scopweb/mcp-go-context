@@ -23,12 +23,17 @@ func (v *Vault) WriteProjectIndexes(projects []string) error {
 	// The notes are read again from the disk: the index of a long running
 	// process may be older than the notes written by another one.
 	v.idx.ForceRefresh(v.root)
-	for _, project := range projects {
-		if err := v.writeProjectIndex(project); err != nil {
-			return err
+	// The index notes are written in batch mode: every note written persists
+	// the search index, and persisting it once per project made the sync of a
+	// vault with a hundred projects quadratic.
+	return v.Batch(func() error {
+		for _, project := range projects {
+			if err := v.writeProjectIndex(project); err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // writeProjectIndex writes the index note of one project.

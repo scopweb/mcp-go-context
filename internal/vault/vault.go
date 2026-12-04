@@ -47,7 +47,13 @@ type Vault struct {
 // Batch runs fn with the index persistence suspended. The index is written
 // once when fn returns, which makes bulk writes (an import, a sync) linear
 // instead of quadratic.
+//
+// A batch inside another batch does not close the outer one: the index is
+// written when the outermost batch finishes.
 func (v *Vault) Batch(fn func() error) error {
+	if v.isBatching() {
+		return fn()
+	}
 	v.BeginBatch()
 	err := fn()
 	if saveErr := v.EndBatch(); err == nil {
