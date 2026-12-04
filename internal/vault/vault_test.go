@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -447,5 +448,46 @@ func TestRemoveMirroredHandoffDeletesTheNote(t *testing.T) {
 	// Removing it again is not an error: the note is already gone.
 	if err := v.RemoveMirroredHandoff("teowin", "smoke-test-1"); err != nil {
 		t.Fatalf("RemoveMirroredHandoff() failed: %v", err)
+	}
+}
+
+func TestBatchDefersTheIndexWrite(t *testing.T) {
+	v := newTestVault(t)
+	indexPath := v.indexPath()
+	if _, err := os.Stat(indexPath); !os.IsNotExist(err) {
+		t.Fatalf("the index should not exist yet, got %v", err)
+	}
+
+	// Inside a batch the index is not written: it goes to disk once, at the
+	// end. Without it, mirroring a few hundred notes rebuilds the whole
+	// index once per note and the sync never finishes.
+	if err := v.Batch(func() error {
+		for i := 0; i < 5; i++ {
+			note := &Note{
+				Meta: Meta{Title: "nota", Type: TypeMemory, Project: "teowin"},
+				Body: "contenido",
+			}
+			if err := v.Write(filepath.Join("10-Proyectos/teowin/Memoria", "nota-"+string(rune('a'+i))+".md"), note); err != nil {
+				return err
+			}
+			if _, err := os.Stat(indexPath); !os.IsNotExist(err) {
+				return fmt.Errorf("the index was written inside the batch")
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("Batch() failed: %v", err)
+	}
+
+	// At the end of the batch the index is on disk and holds the notes.
+	if _, err := os.Stat(indexPath); err != nil {
+		t.Fatalf("the index should exist after the batch: %v", err)
+	}
+	notes, err := v.List(Filter{Project: "teowin"})
+	if err != nil {
+		t.Fatalf("List() failed: %v", err)
+	}
+	if len(notes) != 5 {
+		t.Fatalf("List() returned %d notes, want 5", len(notes))
 	}
 }

@@ -375,34 +375,43 @@ func VaultSyncHandler(args json.RawMessage, server interface{}) (interface{}, er
 		if err != nil {
 			return createErrorResponse(err.Error())
 		}
-		for _, mem := range memories {
-			if mem.Status == "superseded" {
-				continue
+		// The mirroring runs in batch mode: the search index is written once
+		// at the end instead of once per memory. Without it the sync of a
+		// vault with a few hundred notes rebuilds the whole index hundreds of
+		// times and the client gives up waiting.
+		if err := v.Batch(func() error {
+			for _, mem := range memories {
+				if mem.Status == "superseded" {
+					continue
+				}
+				project := mem.Project
+				if project == "" {
+					project = "unassigned"
+				}
+				if params.Project != "" && !strings.EqualFold(project, params.Project) {
+					continue
+				}
+				if err := v.MirrorMemory(memory.MirrorRecord{
+					Key:          mem.Key,
+					Content:      mem.Content,
+					Project:      project,
+					DecisionType: mem.DecisionType,
+					Reason:       mem.Reason,
+					Alternatives: mem.Alternatives,
+					Tags:         mem.Tags,
+					Related:      mem.Related,
+					RelatedNotes: relatedNotesOf(memSvc, mem.Project, mem.Related),
+					Promoted:     mem.Promoted,
+					Timestamp:    mem.Timestamp,
+				}); err != nil {
+					return err
+				}
+				mirrored++
+				projects[project] = true
 			}
-			project := mem.Project
-			if project == "" {
-				project = "unassigned"
-			}
-			if params.Project != "" && !strings.EqualFold(project, params.Project) {
-				continue
-			}
-			if err := v.MirrorMemory(memory.MirrorRecord{
-				Key:          mem.Key,
-				Content:      mem.Content,
-				Project:      project,
-				DecisionType: mem.DecisionType,
-				Reason:       mem.Reason,
-				Alternatives: mem.Alternatives,
-				Tags:         mem.Tags,
-				Related:      mem.Related,
-				RelatedNotes: relatedNotesOf(memSvc, mem.Project, mem.Related),
-				Promoted:     mem.Promoted,
-				Timestamp:    mem.Timestamp,
-			}); err != nil {
-				return createErrorResponse(err.Error())
-			}
-			mirrored++
-			projects[project] = true
+			return nil
+		}); err != nil {
+			return createErrorResponse(err.Error())
 		}
 	}
 

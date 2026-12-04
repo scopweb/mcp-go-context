@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.4] - 2026-12-04
+
+### Fixed
+- `vault-sync` rebuilt the whole search index once per mirrored memory, so the sync of a vault with a few hundred notes never finished and the client gave up waiting. The mirroring now runs in batch mode, like the CLI already did, and the index is written once at the end.
+
 ## [1.3.3] - 2026-12-04
 
 ### Added
