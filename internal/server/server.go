@@ -709,4 +709,46 @@ func (s *Server) registerTools() {
 		},
 		Handler: tools.DeleteMemoryHandler,
 	})
+
+	// Obsidian delete
+	s.tools.Register(&tools.Tool{
+		Name:        "obsidian-delete",
+		Description: "Permanently deletes a note from the configured Obsidian vault by relative path",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Relative path of the note inside the vault (e.g. notes/todo.md)",
+				},
+			},
+			"required": []string{"path"},
+		},
+		Handler: tools.ObsidianDeleteHandler,
+	})
+
+	// Delete summary / decisions Markdown
+	s.tools.Register(&tools.Tool{
+		Name:        "delete-summary",
+		Description: "Deletes a Markdown file (SUMMARY.md, DECISIONS.md, ...) under ~/.mcp-go-context/summaries/<project>/",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"project": map[string]interface{}{
+					"type":        "string",
+					"description": "Project slug",
+				},
+				"file": map[string]interface{}{
+					"type":        "string",
+					"description": "Filename to delete (default SUMMARY.md). Examples: SUMMARY.md, DECISIONS.md",
+				},
+				"summariesDir": map[string]interface{}{
+					"type":        "string",
+					"description": "Override summaries directory (default ~/.mcp-go-context/summaries)",
+				},
+			},
+			"required": []string{"project"},
+		},
+		Handler: tools.DeleteSummaryHandler,
+	})
 }
