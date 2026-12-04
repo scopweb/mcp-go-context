@@ -342,6 +342,34 @@ func TestBacklinksDoNotMixProjects(t *testing.T) {
 	}
 }
 
+func TestMirrorLinksRelatedNotesWhereTheyAre(t *testing.T) {
+	v := newTestVault(t)
+	rec := memory.MirrorRecord{
+		Key:     "nota",
+		Content: "contenido",
+		Project: "teowin",
+		Related: []string{"usar-via-b"},
+		RelatedNotes: []memory.RelatedNote{
+			{Key: "usar-via-b", Project: "teowin", Decision: true},
+		},
+	}
+	if err := v.MirrorMemory(rec); err != nil {
+		t.Fatalf("MirrorMemory() failed: %v", err)
+	}
+	raw, err := v.ReadRaw(MemoryNotePath("teowin", "nota"))
+	if err != nil {
+		t.Fatalf("ReadRaw() failed: %v", err)
+	}
+	// The decision lives in its own folder: a link to the memory folder would
+	// point to a note that does not exist.
+	if !strings.Contains(raw, "[[10-Proyectos/teowin/Decisiones/usar-via-b]]") {
+		t.Fatalf("the related decision is not linked where it is:\n%s", raw)
+	}
+	if strings.Contains(raw, "Memoria/usar-via-b") {
+		t.Fatalf("the related decision is linked to a wrong path:\n%s", raw)
+	}
+}
+
 func TestSafeRelPathRejectsEscape(t *testing.T) {
 	for _, bad := range []string{"../escape.md", "/abs.md", "C:/win.md", ""} {
 		if _, err := SafeRelPath(bad); err == nil {

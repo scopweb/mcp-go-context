@@ -102,10 +102,10 @@ func (v *Vault) MirrorMemory(rec memory.MirrorRecord) error {
 			body.WriteString("- " + strings.TrimSpace(alt) + "\n")
 		}
 	}
-	if len(rec.Related) > 0 {
+	if len(rec.RelatedNotes) > 0 {
 		body.WriteString("\n## Relacionado\n\n")
-		for _, rel := range rec.Related {
-			body.WriteString("- [[" + strings.TrimSuffix(MemoryNotePath(rec.Project, rel), ".md") + "]]\n")
+		for _, rel := range rec.RelatedNotes {
+			body.WriteString("- [[" + strings.TrimSuffix(relatedNotePath(rel), ".md") + "]]\n")
 		}
 	}
 	body.WriteString("\n## Enlaces\n\n")
@@ -113,6 +113,15 @@ func (v *Vault) MirrorMemory(rec memory.MirrorRecord) error {
 
 	note := &Note{Meta: meta, Body: body.String()}
 	return v.Write(notePath, note)
+}
+
+// relatedNotePath returns the vault path of a related memory: a decision
+// lives in its own folder, a plain memory in the memory folder.
+func relatedNotePath(rel memory.RelatedNote) string {
+	if rel.Decision {
+		return DecisionNotePath(rel.Project, rel.Key)
+	}
+	return MemoryNotePath(rel.Project, rel.Key)
 }
 
 // RemoveMirroredMemory deletes the note that mirrors a memory.

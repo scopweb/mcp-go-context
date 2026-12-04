@@ -161,9 +161,32 @@ func (m *Manager) publish(mem Memory) {
 		Alternatives: mem.Alternatives,
 		Tags:         mem.Tags,
 		Related:      mem.Related,
+		RelatedNotes: m.relatedNotes(mem, mem.Related),
 		Promoted:     mem.Promoted,
 		Timestamp:    mem.Timestamp,
 	})
+}
+
+// relatedNotes resolves the keys of the related memories into the notes that
+// really hold them, so the mirror can link to the right path. Only the
+// relations of the same project are kept.
+func (m *Manager) relatedNotes(mem Memory, keys []string) []RelatedNote {
+	if len(keys) == 0 {
+		return nil
+	}
+	out := make([]RelatedNote, 0, len(keys))
+	for _, key := range keys {
+		target := m.findMemory(key)
+		if target == nil || !m.matchesProject(target, mem.Project) {
+			continue
+		}
+		out = append(out, RelatedNote{
+			Key:      target.Key,
+			Project:  target.Project,
+			Decision: target.DecisionType != "",
+		})
+	}
+	return out
 }
 
 // unpublish removes the mirrored copy of a deleted memory.

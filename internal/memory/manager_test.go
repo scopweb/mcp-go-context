@@ -970,6 +970,36 @@ func TestMemoryAutoLinkSharedTags(t *testing.T) {
 	}
 }
 
+func TestMemoryAutoLinkStaysInsideTheProject(t *testing.T) {
+	cfg := config.MemoryConfig{
+		Enabled:        true,
+		StoragePath:    t.TempDir(),
+		MaxEntries:     100,
+		MaxResults:     10,
+		SessionTTLDays: 30,
+	}
+
+	m, err := New(cfg, "proj-a")
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+
+	if err := m.StoreForProject("proj-a", "a-1", "contenido del proyecto a", []string{"comun"}, "", "", nil); err != nil {
+		t.Fatalf("StoreForProject() failed: %v", err)
+	}
+	if err := m.StoreForProject("proj-b", "b-1", "contenido del proyecto b", []string{"comun"}, "", "", nil); err != nil {
+		t.Fatalf("StoreForProject() failed: %v", err)
+	}
+
+	a1, err := m.Get("a-1")
+	if err != nil {
+		t.Fatalf("Get() failed: %v", err)
+	}
+	if containsKey(a1.Related, "b-1") {
+		t.Errorf("a memory must not be linked with another project, got %v", a1.Related)
+	}
+}
+
 func TestMemoryAutoLinkRespectsCap(t *testing.T) {
 	cfg := config.MemoryConfig{
 		Enabled:        true,

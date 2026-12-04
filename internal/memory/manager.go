@@ -41,8 +41,18 @@ type MirrorRecord struct {
 	Alternatives []string
 	Tags         []string
 	Related      []string
+	// RelatedNotes identifies the related memories with their own project and
+	// kind, so the mirror can link to the note that really holds them.
+	RelatedNotes []RelatedNote
 	Promoted     bool
 	Timestamp    time.Time
+}
+
+// RelatedNote points to a related memory and to the note that stores it.
+type RelatedNote struct {
+	Key      string
+	Project  string
+	Decision bool
 }
 
 // Mirror is implemented by the vault: it keeps a readable copy of every
@@ -802,7 +812,8 @@ func sessionHasPromoted(session *Session) bool {
 
 // findRelated returns up to maxRelatedMemories keys of memories related to
 // mem: candidates must share at least one tag, ranked by shared tags
-// (weight 10) plus content word overlap. Active project only; never self.
+// (weight 10) plus content word overlap. Only the project of mem is
+// considered; never itself.
 // Must be called with m.mu held and before mem itself is indexed.
 func (m *Manager) findRelated(mem Memory) []string {
 	scores := make(map[string]int)
@@ -836,7 +847,9 @@ func (m *Manager) findRelated(mem Memory) []string {
 	var ranked []rel
 	for key, score := range scores {
 		target := m.findMemory(key)
-		if target == nil || !m.matchesProject(target, "") {
+		// The relation stays inside the project of the memory: a generic tag
+		// must not link a decision of one project with another one.
+		if target == nil || !m.matchesProject(target, mem.Project) {
 			continue
 		}
 		ranked = append(ranked, rel{key, score})

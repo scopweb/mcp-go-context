@@ -370,6 +370,7 @@ func VaultSyncHandler(args json.RawMessage, server interface{}) (interface{}, er
 	mirrored := 0
 	projects := map[string]bool{}
 	if mem := srv.GetMemory(); mem != nil {
+		memSvc := mem
 		memories, err := mem.ListMemories(0, "")
 		if err != nil {
 			return createErrorResponse(err.Error())
@@ -394,6 +395,7 @@ func VaultSyncHandler(args json.RawMessage, server interface{}) (interface{}, er
 				Alternatives: mem.Alternatives,
 				Tags:         mem.Tags,
 				Related:      mem.Related,
+				RelatedNotes: relatedNotesOf(memSvc, mem.Project, mem.Related),
 				Promoted:     mem.Promoted,
 				Timestamp:    mem.Timestamp,
 			}); err != nil {
@@ -438,6 +440,31 @@ func dedupeStrings(values []string) []string {
 		}
 		seen[value] = true
 		out = append(out, value)
+	}
+	return out
+}
+
+// relatedNotesOf resolves the keys of the related memories into the notes
+// that hold them, so the mirrored links point to the real path. Only the
+// relations of the same project are kept.
+func relatedNotesOf(mem MemoryInterface, project string, keys []string) []memory.RelatedNote {
+	if mem == nil || len(keys) == 0 {
+		return nil
+	}
+	out := make([]memory.RelatedNote, 0, len(keys))
+	for _, key := range keys {
+		target, err := mem.Get(key)
+		if err != nil || target == nil {
+			continue
+		}
+		if target.Project != project {
+			continue
+		}
+		out = append(out, memory.RelatedNote{
+			Key:      target.Key,
+			Project:  target.Project,
+			Decision: target.DecisionType != "",
+		})
 	}
 	return out
 }
