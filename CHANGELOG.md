@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 - The note of a handoff was titled with its identifier (`default`). It is now titled with the objective of the work.
 - The mirrored notes linked to an index note that did not exist. The index of the project is created when it is missing, and the imported conversations link to it.
 - The light index timestamp could stay the same when the system clock returned the same reading twice, which made the cooldown and the manifest check unreliable.
+- `vault-backlinks` matched the links by name, so the index of a project showed the 638 links of the indexes of the other projects. A link with a path is now matched exactly, and a short name only when it is unique, the same way Obsidian resolves it.
 - The smoke test left the handoff of the previous run behind and reported a conflict on every repetition.
 
 ## [1.3.0] - 2026-12-04

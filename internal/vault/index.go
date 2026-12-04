@@ -536,20 +536,50 @@ func snippet(note *Note, tokens []string) string {
 	return out
 }
 
+// resolveLink returns the path of the note a wikilink points to. A link with
+// a path is matched exactly; a short link only matches when its name is
+// unique in the vault, the same way Obsidian resolves it. Without this rule
+// every "Indice" of every project would be a backlink of every other.
+func (idx *Index) resolveLink(link string) (string, bool) {
+	clean := strings.TrimSuffix(strings.TrimSpace(link), ".md")
+	if clean == "" {
+		return "", false
+	}
+	if strings.Contains(clean, "/") {
+		if _, ok := idx.docs[clean+".md"]; ok {
+			return clean, true
+		}
+		return "", false
+	}
+	found := ""
+	for key := range idx.docs {
+		if path.Base(key) != clean+".md" {
+			continue
+		}
+		if found != "" {
+			// Ambiguous name: it cannot be resolved to a single note.
+			return "", false
+		}
+		found = key
+	}
+	if found == "" {
+		return "", false
+	}
+	return strings.TrimSuffix(found, ".md"), true
+}
+
 // Backlinks returns the notes linking to the given note.
 func (v *Vault) Backlinks(rel string) ([]string, error) {
 	v.idx.Refresh(v.root)
 	target := toSlash(rel)
 	target = strings.TrimSuffix(target, ".md")
-	base := path.Base(target)
 
 	v.idx.mu.RLock()
 	defer v.idx.mu.RUnlock()
 	var out []string
 	for key, note := range v.idx.docs {
 		for _, link := range note.Links {
-			clean := strings.TrimSuffix(strings.TrimSpace(link), ".md")
-			if clean == target || path.Base(clean) == base {
+			if resolved, ok := v.idx.resolveLink(link); ok && resolved == target {
 				out = append(out, key)
 				break
 			}
@@ -582,15 +612,15 @@ func (v *Vault) Orphans() []string {
 	linked := map[string]bool{}
 	for _, note := range v.idx.docs {
 		for _, link := range note.Links {
-			clean := strings.TrimSuffix(strings.TrimSpace(link), ".md")
-			linked[clean] = true
-			linked[path.Base(clean)] = true
+			if resolved, ok := v.idx.resolveLink(link); ok {
+				linked[resolved] = true
+			}
 		}
 	}
 	var out []string
 	for key, note := range v.idx.docs {
 		clean := strings.TrimSuffix(key, ".md")
-		if linked[clean] || linked[path.Base(clean)] {
+		if linked[clean] {
 			continue
 		}
 		if note.Meta.Type == TypeIndex {

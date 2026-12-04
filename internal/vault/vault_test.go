@@ -311,6 +311,37 @@ func TestMirrorHandoffUsesDescriptiveTitle(t *testing.T) {
 	}
 }
 
+func TestBacklinksDoNotMixProjects(t *testing.T) {
+	v := newTestVault(t)
+	for _, project := range []string{"uno", "dos"} {
+		index := &Note{Meta: Meta{Title: project, Type: TypeIndex, Project: project}, Body: "indice"}
+		if err := v.Write("10-Proyectos/"+project+"/Indice.md", index); err != nil {
+			t.Fatalf("Write() failed: %v", err)
+		}
+	}
+	note := &Note{Meta: Meta{Title: "memoria", Type: TypeMemory, Project: "uno"}, Body: "ver [[10-Proyectos/uno/Indice]]"}
+	if err := v.Write("10-Proyectos/uno/Memoria/m.md", note); err != nil {
+		t.Fatalf("Write() failed: %v", err)
+	}
+
+	backlinks, err := v.Backlinks("10-Proyectos/uno/Indice.md")
+	if err != nil {
+		t.Fatalf("Backlinks() failed: %v", err)
+	}
+	if len(backlinks) != 1 || backlinks[0] != "10-Proyectos/uno/Memoria/m.md" {
+		t.Fatalf("backlinks = %v", backlinks)
+	}
+
+	// The index of the other project shares the name, but nothing links to it.
+	other, err := v.Backlinks("10-Proyectos/dos/Indice.md")
+	if err != nil {
+		t.Fatalf("Backlinks() failed: %v", err)
+	}
+	if len(other) != 0 {
+		t.Fatalf("the links of another project leaked: %v", other)
+	}
+}
+
 func TestSafeRelPathRejectsEscape(t *testing.T) {
 	for _, bad := range []string{"../escape.md", "/abs.md", "C:/win.md", ""} {
 		if _, err := SafeRelPath(bad); err == nil {
