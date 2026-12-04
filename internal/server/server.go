@@ -678,37 +678,10 @@ func (s *Server) registerTools() {
 		Handler: tools.WriteDecisionHandler,
 	})
 
-	s.tools.Register(&tools.Tool{
-		Name:        "list-projects",
-		Description: "List discovered projects from configured roots and memory counts. Pass refresh:true to rescan.",
-		InputSchema: map[string]interface{}{
-			"type": "object",
-			"properties": map[string]interface{}{
-				"refresh": map[string]interface{}{
-					"type":        "boolean",
-					"description": "Rescan context.projectRoots before listing",
-				},
-			},
-		},
-		Handler: tools.ListProjectsHandler,
-	})
-
-	s.tools.Register(&tools.Tool{
-		Name:        "switch-context",
-		Description: "Return key memories for a project slug or path. Does not change another client's active project.",
-		InputSchema: map[string]interface{}{
-			"type": "object",
-			"properties": map[string]interface{}{
-				"project": map[string]interface{}{"type": "string", "description": "Project slug"},
-				"path":    map[string]interface{}{"type": "string", "description": "Working directory used to infer the slug"},
-			},
-		},
-		Handler: tools.SwitchContextHandler,
-	})
-
+	// Import Claude Desktop export
 	s.tools.Register(&tools.Tool{
 		Name:        "import-claude-export",
-		Description: "Import a Claude Desktop memory export from text, a file, or a directory with projects/, areas/, people/ and topics/.",
+		Description: "Imports memories from a Claude Desktop export (text, file, or directory with projects/ and topics/)",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -718,5 +691,22 @@ func (s *Server) registerTools() {
 			},
 		},
 		Handler: tools.ImportClaudeExportHandler,
+	})
+
+	// Delete memory
+	s.tools.Register(&tools.Tool{
+		Name:        "delete-memory",
+		Description: "Permanently deletes a memory by key from MCP storage",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"key": map[string]interface{}{
+					"type":        "string",
+					"description": "Key of the memory to delete",
+				},
+			},
+			"required": []string{"key"},
+		},
+		Handler: tools.DeleteMemoryHandler,
 	})
 }
