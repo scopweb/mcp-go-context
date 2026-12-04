@@ -370,6 +370,33 @@ func TestMirrorLinksRelatedNotesWhereTheyAre(t *testing.T) {
 	}
 }
 
+func TestProjectIndexDoesNotBreakTheLinks(t *testing.T) {
+	v := newTestVault(t)
+	note := &Note{
+		Meta: Meta{Title: "nota larga", Type: TypeMemory, Project: "x"},
+		Body: "## Contenido\nConsulta [[10-Proyectos/x/Memoria/otra-nota-del-proyecto]] para el detalle",
+	}
+	if err := v.Write("10-Proyectos/x/Memoria/larga.md", note); err != nil {
+		t.Fatalf("Write() failed: %v", err)
+	}
+	if err := v.WriteProjectIndex("x"); err != nil {
+		t.Fatalf("WriteProjectIndex() failed: %v", err)
+	}
+	raw, err := v.ReadRaw(ProjectIndexPath("x"))
+	if err != nil {
+		t.Fatalf("ReadRaw() failed: %v", err)
+	}
+	// A summary cut in the middle of a wikilink would leave a malformed one.
+	if strings.Contains(raw, "[[10-Proyectos/x/Memoria/otra-nota-del-proyecto]]") {
+		t.Fatalf("the index repeats the link of the note:\n%s", raw)
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		if strings.Count(line, "[[") != strings.Count(line, "]]") {
+			t.Fatalf("the index has a malformed link:\n%s", raw)
+		}
+	}
+}
+
 func TestSafeRelPathRejectsEscape(t *testing.T) {
 	for _, bad := range []string{"../escape.md", "/abs.md", "C:/win.md", ""} {
 		if _, err := SafeRelPath(bad); err == nil {

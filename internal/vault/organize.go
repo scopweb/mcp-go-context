@@ -214,6 +214,10 @@ func summarize(note *Note, max int) string {
 		}
 	}
 	text = strings.TrimLeft(text, "#>- \n")
+	// The brackets of the wikilinks are removed before truncating: a summary
+	// cut in the middle of a link would leave a malformed one behind.
+	text = strings.ReplaceAll(text, "[[", "")
+	text = strings.ReplaceAll(text, "]]", "")
 	if len(text) > max {
 		return strings.TrimSpace(text[:max]) + "…"
 	}

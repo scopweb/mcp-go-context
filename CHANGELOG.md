@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - The automatic linking between memories escaped the project: the candidates were filtered by the active project of the server instead of the project of the memory, so a decision of one project was linked with the test memories of another one through a generic tag like `decision`.
 - The links of the "Relacionado" section pointed to notes that did not exist: they were built with the project and the folder of the current memory instead of the ones of the related memory, so a decision was linked as if it were a plain memory. The related memories are now resolved to the note that really holds them.
+- The summary of the index note was cut in the middle of a wikilink, which left a malformed link inside the index of every project.
 
 ## [1.3.1] - 2026-12-04
 
