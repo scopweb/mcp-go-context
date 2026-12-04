@@ -78,7 +78,7 @@ def main() -> int:
         print("  " + ", ".join(names))
 
         required = [
-            "resume-context", "save-handoff", "vault-search", "vault-read", "vault-write",
+            "resume-context", "save-handoff", "delete-handoff", "vault-search", "vault-read", "vault-write",
             "vault-list", "vault-stats", "vault-sync", "import-claude-code",
             "import-claude-desktop", "import-minimax", "import-all",
             "memory-stats", "promote-memory", "suggest-promotions",
@@ -87,6 +87,10 @@ def main() -> int:
         if missing:
             print("MISSING TOOLS: " + ", ".join(missing))
             failures += 1
+
+        # El identificador del handoff de la prueba: se borra al final, para no
+        # dejar residuos en el store de continuidad ni en la bóveda.
+        smoke_handoff = f"smoke-test-{int(time.time())}"
 
         checks = [
             ("vault-search", {"query": "teowin", "limit": 3}, "vault-search"),
@@ -101,7 +105,7 @@ def main() -> int:
             }, "remember-conversation"),
             ("save-handoff", {
                 "path": args.path,
-                "handoffId": f"smoke-test-{int(time.time())}",
+                "handoffId": smoke_handoff,
                 "objective": "Prueba de humo del handoff",
                 "nextStep": "Verificar la nota de handoff en la bóveda",
                 "pending": ["comprobar la nota"],
@@ -128,7 +132,8 @@ def main() -> int:
 
         # Limpieza: la prueba no debe dejar residuos.
         client.call("delete-memory", {"key": "smoke-test-memoria"})
-        client.call("obsidian-delete", {"path": "10-Proyectos/mcp-go-context/Handoffs/smoke-test.md"})
+        # El handoff se borra del store de continuidad y su nota de la bóveda.
+        client.call("delete-handoff", {"path": args.path, "handoffId": smoke_handoff})
         # Un handoff en conflicto genera una nota aparte: también se borra.
         listed = client.call("vault-list", {"type": "handoff", "limit": 50})
         for line in listed.splitlines():

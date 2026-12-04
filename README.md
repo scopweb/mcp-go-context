@@ -209,6 +209,7 @@ curl "http://localhost:3000/api/quick-context?query=database+migrations&maxToken
 | `memory-stats` | Aggregate memory statistics (counts, usage hits, storage size, limits) |
 | `resume-context` | Recover the shared handoff for a working path |
 | `save-handoff` | Save confirmed work state for another client |
+| `delete-handoff` | Delete a stale or test handoff and its note in the vault |
 | `list-projects` | List discovered projects from roots + memory counts |
 | `switch-context` | Switch focus to another project and return its key memories |
 | `import-claude-export` | Import text, file, or directory of Claude Desktop projects |

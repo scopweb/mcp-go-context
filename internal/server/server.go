@@ -877,6 +877,30 @@ func (s *Server) registerTools() {
 		Handler: tools.SaveHandoffHandler,
 	})
 
+	s.tools.Register(&tools.Tool{
+		Name:        "delete-handoff",
+		Description: "Deletes a handoff of a project and its note in the vault. Use it to clean a stale or test handoff.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Working directory of the project",
+				},
+				"projectId": map[string]interface{}{
+					"type":        "string",
+					"description": "Explicit project id",
+				},
+				"handoffId": map[string]interface{}{
+					"type":        "string",
+					"description": "Handoff slot to delete",
+				},
+			},
+			"required": []string{"handoffId"},
+		},
+		Handler: tools.DeleteHandoffHandler,
+	})
+
 	// ---- Memory promotion and statistics ----------------------------------
 
 	s.tools.Register(&tools.Tool{

@@ -122,6 +122,7 @@ type HandoffRecord struct {
 // HandoffMirror receives every stored handoff (the vault implements it).
 type HandoffMirror interface {
 	MirrorHandoff(rec HandoffRecord) error
+	RemoveMirroredHandoff(projectID, handoffID string) error
 }
 
 func New(storagePath string, mem *memory.Manager) *Service {
@@ -158,6 +159,45 @@ func (s *Service) publish(h Handoff) {
 
 func (s *Service) Resolve(path, projectID string, create bool) (project.Resolved, error) {
 	return project.Resolve(s.storage, path, projectID, create)
+}
+
+// Delete removes a handoff of a project and its mirrored note. It reports
+// whether a handoff was found. Deleting a handoff is how a stale or test
+// handoff is cleaned up: without it they pile up in the wake-up brief.
+func (s *Service) Delete(workdir, projectID, handoffID string) (bool, error) {
+	if strings.TrimSpace(handoffID) == "" {
+		return false, fmt.Errorf("handoffId is required")
+	}
+	resolved, err := project.Resolve(s.storage, workdir, projectID, false)
+	if err != nil {
+		return false, err
+	}
+	if resolved.ID == "" {
+		return false, fmt.Errorf("project identity was not resolved")
+	}
+
+	unlock, err := storage.Lock(s.storage)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+
+	id := sanitize(handoffID)
+	full := path(s.storage, resolved.ID, id)
+	if _, err := os.Stat(full); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if err := os.Remove(full); err != nil {
+		return false, err
+	}
+
+	if s.mirror != nil {
+		_ = s.mirror.RemoveMirroredHandoff(resolved.ID, id)
+	}
+	return true, nil
 }
 
 func (s *Service) Save(in Input) (Result, error) {

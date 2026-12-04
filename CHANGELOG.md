@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.3] - 2026-12-04
+
+### Added
+- `delete-handoff`: deletes a handoff of a project and its note in the vault. Until now a stale or test handoff could only be removed by hand, and the ones left by the smoke test piled up in the wake-up brief of `resume-context`.
+
+### Fixed
+- The parameter `path` of `Service.Delete` shadowed the helper that builds the path of a handoff file, so the package did not compile.
+
 ## [1.3.2] - 2026-12-04
 
 ### Fixed

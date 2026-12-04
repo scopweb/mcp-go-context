@@ -424,3 +424,28 @@ func TestTokenizeFoldsAccents(t *testing.T) {
 		t.Fatalf("expected folded token, got %v", tokens)
 	}
 }
+
+func TestRemoveMirroredHandoffDeletesTheNote(t *testing.T) {
+	v := newTestVault(t)
+	if err := v.MirrorHandoff(continuity.HandoffRecord{
+		ProjectID: "teowin",
+		HandoffID: "smoke-test-1",
+		Objective: "Probar el handoff",
+	}); err != nil {
+		t.Fatalf("MirrorHandoff() failed: %v", err)
+	}
+	notePath := HandoffNotePath("teowin", "smoke-test-1")
+	if !v.Exists(notePath) {
+		t.Fatalf("the note %s should exist", notePath)
+	}
+	if err := v.RemoveMirroredHandoff("teowin", "smoke-test-1"); err != nil {
+		t.Fatalf("RemoveMirroredHandoff() failed: %v", err)
+	}
+	if v.Exists(notePath) {
+		t.Fatalf("the note %s should have been deleted", notePath)
+	}
+	// Removing it again is not an error: the note is already gone.
+	if err := v.RemoveMirroredHandoff("teowin", "smoke-test-1"); err != nil {
+		t.Fatalf("RemoveMirroredHandoff() failed: %v", err)
+	}
+}

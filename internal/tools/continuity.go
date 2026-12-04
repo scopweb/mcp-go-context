@@ -134,6 +134,34 @@ func ResumeContextHandler(args json.RawMessage, server interface{}) (interface{}
 	return textResponse(text), nil
 }
 
+// DeleteHandoffHandler removes a handoff of a project and its note in the
+// vault. It is the way to clean a stale or test handoff.
+func DeleteHandoffHandler(args json.RawMessage, server interface{}) (interface{}, error) {
+	var params struct {
+		Path      string `json:"path"`
+		ProjectID string `json:"projectId"`
+		HandoffID string `json:"handoffId"`
+	}
+	if err := json.Unmarshal(args, &params); err != nil {
+		return nil, fmt.Errorf("invalid parameters: %w", err)
+	}
+	if strings.TrimSpace(params.HandoffID) == "" {
+		return createErrorResponse("handoffId is required")
+	}
+	svc, err := continuityOf(server)
+	if err != nil {
+		return createErrorResponse(err.Error())
+	}
+	deleted, err := svc.Delete(params.Path, params.ProjectID, params.HandoffID)
+	if err != nil {
+		return createErrorResponse(err.Error())
+	}
+	if !deleted {
+		return textResponse(fmt.Sprintf("Handoff `%s` not found in this project.", params.HandoffID)), nil
+	}
+	return textResponse(fmt.Sprintf("Handoff `%s` deleted (and its note in the vault).", params.HandoffID)), nil
+}
+
 // vaultContext adds the notes of the vault that match the current session.
 func vaultContext(server interface{}, projectID, query, depth string) string {
 	// Without a project identity the vault would show notes of other

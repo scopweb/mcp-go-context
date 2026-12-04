@@ -194,6 +194,15 @@ func (v *Vault) MirrorHandoff(rec continuity.HandoffRecord) error {
 	return v.Write(HandoffNotePath(rec.ProjectID, rec.HandoffID), note)
 }
 
+// RemoveMirroredHandoff deletes the note that mirrors a handoff.
+func (v *Vault) RemoveMirroredHandoff(project, handoffID string) error {
+	candidate := HandoffNotePath(project, handoffID)
+	if !v.Exists(candidate) {
+		return nil
+	}
+	return v.Delete(candidate)
+}
+
 // ConversationRecord is the neutral view of an imported conversation.
 type ConversationRecord struct {
 	Client    string
