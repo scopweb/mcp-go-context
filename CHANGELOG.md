@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - `vault-sync` rebuilt the whole search index once per mirrored memory, so the sync of a vault with a few hundred notes never finished and the client gave up waiting. The mirroring now runs in batch mode, like the CLI already did, and the index is written once at the end.
+- The same happened with the index notes of the projects: refreshing a hundred of them persisted the index a hundred times. Now they are written in one batch, and a batch inside another one does not close the outer one.
+- The full sync of a vault with 757 notes and 385 memories went from over 120 seconds (the client gave up) to 24 seconds through the MCP tool, and from 25 seconds to 6 seconds through the CLI.
 
 ## [1.3.3] - 2026-12-04
 
