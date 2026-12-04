@@ -47,6 +47,7 @@ type MemoryInterface interface {
 	Promote(string, string) error
 	Demote(string) error
 	SuggestForPromotion(int) ([]*memory.Memory, error) // Fase 1: intelligent promotion suggestions
+	ListMemories(limit int, decisionType string) ([]*memory.Memory, error)
 	Stats() memory.Stats
 }
 

@@ -6,6 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 try {
     $raw = [Console]::In.ReadToEnd()
+    if ($raw) { $raw = $raw.TrimStart([char]0xFEFF) }
     $cwd = ""
     $transcript = ""
     if ($raw) {

@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.0] - 2026-12-04
+
+### Added
+- **Shared vault (`internal/vault`)**: an Obsidian compatible folder of markdown notes with YAML frontmatter and `[[wikilinks]]`.
+  - Dual write: every memory, decision and handoff is stored in the JSON store **and** as a readable note.
+  - Local search index (inverted index + BM25, field weights title > tags > headings > body), persisted to `<vault>/.mcp/index.json.gz` and shared between the four client processes.
+  - Cross process safe: atomic writes plus the shared store lock; batch mode avoids rewriting the index on every note.
+  - Structure: `00-Inbox`, `10-Proyectos/<proyecto>/{Memoria,Decisiones,Handoffs,Indice.md}`, `20-Conversaciones/<cliente>`, `30-Personas`, `90-Plantillas`, `99-Archivo`.
+  - Tools: `vault-search`, `vault-read`, `vault-write`, `vault-list`, `vault-tags`, `vault-backlinks`, `vault-orphans`, `vault-stats`, `vault-reindex`, `vault-sync`.
+- **Importers (`internal/importers`)**: idempotent import of the local clients memory into the vault.
+  - `import-claude-code`: parses the `~/.claude/projects` transcripts (user and assistant messages, tool usage, titles, working directory) and the auto-memory files Claude Code writes next to them.
+  - `import-claude-desktop`: local session metadata, the user preferences embedded in the system prompt and the MCP server inventory; also accepts the official export file.
+  - `import-minimax`: the sessions of MiniMax Code (`~/.minimax/v2/sessions`).
+  - `import-all` runs every importer.
+- **CLI**: `mcp-context-server vault <import|search|brief|stats|reindex|sync|prune>` to operate the vault without an MCP client.
+- **Installer**: `scripts/install-clients.py` registers the server in Claude Code (user scope + `SessionStart`/`Stop` hooks), Claude Desktop, OpenCode and MiniMax Code, backing up every file it touches.
+- **Smoke test**: `scripts/mcp-smoke.py` starts the binary, lists the tools and exercises memory, vault and continuity over the real MCP protocol.
+- Configuration section `vault` (`path`, `mirror`, `maxNoteBytes`, `searchLimit`); `obsidian.vaultPath` still works as an alias.
+
+### Fixed
+- `resume-context`, `save-handoff`, `memory-stats`, `promote-memory`, `suggest-promotions`, `get-promoted-memories`, `list-projects` and `switch-context` were implemented but never registered as MCP tools: they are now exposed (41 tools instead of 20).
+- `import-claude-code` used to store the last assistant message of every session under unstable keys (`claude-code-<slug>-<n>`), duplicating the memory on every run. It is now idempotent and imports the real content.
+- Memory eviction is deterministic: ties in the eviction score are broken by age instead of the random map order.
+- The Claude Code hooks ignore a UTF-8 BOM in the JSON payload on stdin.
+
 ## [Unreleased]
 
 ### Added

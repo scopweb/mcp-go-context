@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/scopweb/mcp-go-context/internal/continuity"
+	"github.com/scopweb/mcp-go-context/internal/vault"
 )
 
 type continuityServer interface {
@@ -126,5 +127,56 @@ func ResumeContextHandler(args json.RawMessage, server interface{}) (interface{}
 	if err != nil {
 		return createErrorResponse(err.Error())
 	}
-	return textResponse(continuity.FormatResume(view, params.MaxTokens)), nil
+	text := continuity.FormatResume(view, params.MaxTokens)
+	if extra := vaultContext(server, view.Project.ID, params.Query, params.Depth); extra != "" {
+		text = text + "\n" + extra
+	}
+	return textResponse(text), nil
+}
+
+// vaultContext adds the notes of the vault that match the current session.
+func vaultContext(server interface{}, projectID, query, depth string) string {
+	v, err := vaultOf(server)
+	if err != nil {
+		return ""
+	}
+	limit := 5
+	if depth == "full" {
+		limit = 10
+	}
+	var b strings.Builder
+
+	if query != "" {
+		hits, err := v.Search(query, vault.Filter{Project: projectID}, limit)
+		if err == nil && len(hits) > 0 {
+			b.WriteString("\n## Vault matches\n\n")
+			for _, hit := range hits {
+				b.WriteString("- `" + hit.Note.Path + "` — " + hit.Note.Title)
+				if hit.Snippet != "" {
+					b.WriteString(": " + oneLine(truncateText(hit.Snippet, 200)))
+				}
+				b.WriteString("\n")
+			}
+		}
+	}
+
+	notes, err := v.List(vault.Filter{Project: projectID, Limit: limit})
+	if err == nil && len(notes) > 0 {
+		b.WriteString("\n## Vault notes\n\n")
+		for _, note := range notes {
+			b.WriteString("- `" + note.Path + "` — " + note.Title + "\n")
+		}
+	}
+	return b.String()
+}
+
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func truncateText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
 }

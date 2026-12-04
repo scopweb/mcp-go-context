@@ -25,6 +25,38 @@ type Manager struct {
 	tagIndex         map[string]map[string]bool // tag -> set of memory keys
 	wordIndex        map[string]map[string]bool // word -> set of memory keys
 	lastIndexRebuild time.Time
+	// mirror receives every stored memory so a second store (the vault)
+	// stays in sync with the JSON store.
+	mirror   Mirror
+	mirrorMu sync.RWMutex
+}
+
+// MirrorRecord is the neutral view of a memory handed over to a mirror.
+type MirrorRecord struct {
+	Key          string
+	Content      string
+	Project      string
+	DecisionType string
+	Reason       string
+	Alternatives []string
+	Tags         []string
+	Related      []string
+	Promoted     bool
+	Timestamp    time.Time
+}
+
+// Mirror is implemented by the vault: it keeps a readable copy of every
+// memory next to the machine readable store.
+type Mirror interface {
+	MirrorMemory(rec MirrorRecord) error
+	RemoveMirroredMemory(project, key string) error
+}
+
+// SetMirror installs the mirror used after every write.
+func (m *Manager) SetMirror(mirror Mirror) {
+	m.mirrorMu.Lock()
+	defer m.mirrorMu.Unlock()
+	m.mirror = mirror
 }
 
 // Session represents a conversation session
@@ -575,6 +607,7 @@ func (m *Manager) Delete(key string) error {
 		delete(loc.session.Memories, loc.mapKey)
 		m.removeKeyFromRelated(key)
 		m.removeKeyFromRelated(loc.mapKey)
+		m.unpublish(loc.mem)
 		return m.saveSession(loc.session)
 	}
 	for _, session := range m.sessions {
@@ -586,6 +619,7 @@ func (m *Manager) Delete(key string) error {
 		m.removeFromIndexes(key, memory)
 		delete(session.Memories, key)
 		m.removeKeyFromRelated(key)
+		m.unpublish(memory)
 		return m.saveSession(session)
 	}
 

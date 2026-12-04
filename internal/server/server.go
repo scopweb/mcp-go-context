@@ -16,6 +16,7 @@ import (
 	"github.com/scopweb/mcp-go-context/internal/memory"
 	"github.com/scopweb/mcp-go-context/internal/tools"
 	"github.com/scopweb/mcp-go-context/internal/transport"
+	"github.com/scopweb/mcp-go-context/internal/vault"
 )
 
 // Server represents the MCP Context Server
@@ -25,6 +26,7 @@ type Server struct {
 	analyzer   *analyzer.ProjectAnalyzer
 	memory     *memory.Manager
 	continuity *continuity.Service
+	vault      *vault.Vault
 	tools      *tools.Registry
 }
 
@@ -59,6 +61,24 @@ func New(cfg *config.Config) (*Server, error) {
 
 	continuitySvc := continuity.New(cfg.Memory.StoragePath, memoryManager)
 
+	// The vault is the readable mirror of the memory store: every memory,
+	// decision and handoff is also written as a markdown note.
+	var vaultSvc *vault.Vault
+	if vaultPath := cfg.GetVaultPath(); vaultPath != "" {
+		opened, vaultErr := vault.New(vaultPath)
+		if vaultErr != nil {
+			return nil, fmt.Errorf("failed to open vault: %w", vaultErr)
+		}
+		if cfg.VaultMirrorEnabled() {
+			memoryManager.SetMirror(opened)
+			continuitySvc.SetMirror(opened)
+		}
+		if err := opened.EnsureStructure(); err != nil {
+			return nil, fmt.Errorf("failed to prepare vault: %w", err)
+		}
+		vaultSvc = opened
+	}
+
 	dashboardHandler, err := dashboard.New(memoryManager, projectAnalyzer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create dashboard handler: %w", err)
@@ -70,6 +90,7 @@ func New(cfg *config.Config) (*Server, error) {
 		analyzer:   projectAnalyzer,
 		memory:     memoryManager,
 		continuity: continuitySvc,
+		vault:      vaultSvc,
 		tools:      tools.NewRegistry(),
 	}
 
@@ -187,15 +208,27 @@ func (s *Server) handleInitialize(id interface{}, protocolVersion string) (inter
 			"name":    "MCP Context Server",
 			"version": buildinfo.Version,
 		},
-		"instructions": `This server provides project context analysis and persistent technical memory shared across coding clients.
+		"instructions": `This server is the shared memory of every local client (Claude Desktop, Claude Code, OpenCode, MiniMax Code).
+Memories live in two places at once: a machine readable store and a readable markdown vault (Obsidian compatible) with a fast local index.
 
-CONTINUITY (use at start of work):
-- Call resume-context with the repo path (depth=wake for brief or full).
-- Use save-handoff after milestones (pass expectedRevision).
-- Use save-decision for important choices (include reason + alternatives).
-- Later clients resume the same project state via resume-context + get-decisions + search-memory.
+WAKE UP (start of substantive work):
+1. resume-context with the repository path (depth=wake for a brief, depth=full for the complete handoff).
+2. vault-search for the topic when you need older material: it covers decisions, handoffs, imported conversations and the client own memory files.
+Files and Git remain the source of truth for code.
 
-Files + Git are source of truth. Handoffs are for work state only (never promote them). Use suggest-promotions + promote-memory for durable items.`,
+SAVE (during and after the work):
+- save-decision for durable choices: include reason and alternatives.
+- remember-conversation for facts worth keeping across sessions.
+- save-handoff after a milestone or before switching client (pass the expectedRevision).
+- Every write is mirrored into the vault automatically; use vault-sync to repair the mirror.
+
+IMPORT (bring the past in):
+- import-claude-code reads the Claude Code transcripts and its auto memory files.
+- import-claude-desktop reads the Claude Desktop sessions and user preferences.
+- import-minimax reads the MiniMax Code sessions.
+- import-all runs every importer.
+
+Never promote a handoff: handoffs are work state, decisions are durable. Use suggest-promotions and promote-memory for long term items.`,
 	}, nil
 }
 
@@ -242,6 +275,11 @@ func (s *Server) GetConfig() tools.ConfigInterface {
 
 func (s *Server) Continuity() *continuity.Service {
 	return s.continuity
+}
+
+// GetVault returns the shared markdown vault.
+func (s *Server) GetVault() *vault.Vault {
+	return s.vault
 }
 
 func (s *Server) registerTools() {
@@ -750,5 +788,333 @@ func (s *Server) registerTools() {
 			"required": []string{"project"},
 		},
 		Handler: tools.DeleteSummaryHandler,
+	})
+
+	// ---- Continuity: resume-context / save-handoff -------------------------
+
+	s.tools.Register(&tools.Tool{
+		Name:        "resume-context",
+		Description: "Restores the shared work context of a project: identity, confirmed handoff, recent decisions and related memories. Use it at the start of substantive work.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Working directory of the project (absolute path)",
+				},
+				"projectId": map[string]interface{}{
+					"type":        "string",
+					"description": "Explicit project id when the path is unknown",
+				},
+				"handoffId": map[string]interface{}{
+					"type":        "string",
+					"description": "Open a specific handoff instead of the current branch one",
+				},
+				"query": map[string]interface{}{
+					"type":        "string",
+					"description": "Objective of the session; used to rank related memories",
+				},
+				"depth": map[string]interface{}{
+					"type":        "string",
+					"description": "wake (short, default) or full (complete handoff)",
+				},
+				"maxTokens": map[string]interface{}{
+					"type":        "integer",
+					"description": "Approximate token budget of the answer",
+				},
+			},
+		},
+		Handler: tools.ResumeContextHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "save-handoff",
+		Description: "Stores the recoverable work state of a project (objective, completed, verification, pending, next step) so any other client can continue it.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Working directory of the project",
+				},
+				"projectId": map[string]interface{}{
+					"type":        "string",
+					"description": "Explicit project id",
+				},
+				"handoffId": map[string]interface{}{
+					"type":        "string",
+					"description": "Handoff slot to update (default: the branch one)",
+				},
+				"expectedRevision": map[string]interface{}{
+					"type":        "integer",
+					"description": "Revision returned by the last resume-context; detects concurrent updates",
+				},
+				"sourceClient": map[string]interface{}{
+					"type":        "string",
+					"description": "Client that writes the handoff (claude-code, claude-desktop, opencode, minimax)",
+				},
+				"objective":      map[string]interface{}{"type": "string", "description": "What the work tries to achieve"},
+				"completed":      map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Finished steps"},
+				"verification":   map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Checks that were run"},
+				"pending":        map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Remaining work"},
+				"nextStep":       map[string]interface{}{"type": "string", "description": "The next concrete action"},
+				"references":     map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Files, URLs or commits involved"},
+			},
+			"required": []string{"objective"},
+		},
+		Handler: tools.SaveHandoffHandler,
+	})
+
+	// ---- Memory promotion and statistics ----------------------------------
+
+	s.tools.Register(&tools.Tool{
+		Name:        "memory-stats",
+		Description: "Aggregate memory statistics: sessions, memories, promoted items, decisions, usage, storage size and limits",
+		InputSchema: map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{},
+		},
+		Handler: tools.MemoryStatsHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "promote-memory",
+		Description: "Marks a memory as long term so it survives cleanup and is preferred when relevant",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"key":        map[string]interface{}{"type": "string", "description": "Key of the memory to promote"},
+				"confidence": map[string]interface{}{"type": "string", "description": "low, medium or high"},
+			},
+			"required": []string{"key"},
+		},
+		Handler: tools.PromoteMemoryHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "get-promoted-memories",
+		Description: "Lists the long term memories of a project",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"limit": map[string]interface{}{"type": "integer", "description": "Max results (default 20)"},
+			},
+		},
+		Handler: tools.GetPromotedMemoriesHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "suggest-promotions",
+		Description: "Analyses the stored memories and proposes the best candidates to promote to long term memory",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"limit": map[string]interface{}{"type": "integer", "description": "Max suggestions (default 5)"},
+			},
+		},
+		Handler: tools.SuggestPromotionsHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "list-projects",
+		Description: "Lists the known projects with their memory counters",
+		InputSchema: map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{},
+		},
+		Handler: tools.ListProjectsHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "switch-context",
+		Description: "Switches the focus to another project and returns its key memories",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"project": map[string]interface{}{"type": "string", "description": "Target project slug"},
+				"path":    map[string]interface{}{"type": "string", "description": "Working directory used to infer the slug"},
+			},
+		},
+		Handler: tools.SwitchContextHandler,
+	})
+
+	// ---- Vault: fast search and organisation ------------------------------
+
+	s.tools.Register(&tools.Tool{
+		Name:        "vault-search",
+		Description: "Fast full text search over the shared vault (memory, decisions, handoffs and imported conversations) using a local BM25 index",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"query":   map[string]interface{}{"type": "string", "description": "Text to search for"},
+				"type":    map[string]interface{}{"type": "string", "description": "Filter by note type: memory, decision, handoff, conversation, preference"},
+				"project": map[string]interface{}{"type": "string", "description": "Filter by project slug"},
+				"tag":     map[string]interface{}{"type": "string", "description": "Filter by tag"},
+				"client":  map[string]interface{}{"type": "string", "description": "Filter by origin client"},
+				"since":   map[string]interface{}{"type": "string", "description": "Only notes updated after this date (YYYY-MM-DD)"},
+				"limit":   map[string]interface{}{"type": "integer", "description": "Max results (default 20)"},
+			},
+			"required": []string{"query"},
+		},
+		Handler: tools.VaultSearchHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "vault-read",
+		Description: "Reads one note of the vault with its metadata and backlinks",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{"type": "string", "description": "Relative path inside the vault"},
+			},
+			"required": []string{"path"},
+		},
+		Handler: tools.VaultReadHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "vault-write",
+		Description: "Creates or updates a note of the vault with YAML frontmatter",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path":    map[string]interface{}{"type": "string", "description": "Relative path inside the vault"},
+				"content": map[string]interface{}{"type": "string", "description": "Markdown body"},
+				"title":   map[string]interface{}{"type": "string", "description": "Note title"},
+				"type":    map[string]interface{}{"type": "string", "description": "Note type"},
+				"project": map[string]interface{}{"type": "string", "description": "Project slug"},
+				"client":  map[string]interface{}{"type": "string", "description": "Origin client"},
+				"tags":    map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Tags"},
+			},
+			"required": []string{"path", "content"},
+		},
+		Handler: tools.VaultWriteHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "vault-list",
+		Description: "Lists the notes of the vault with optional filters",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"folder":  map[string]interface{}{"type": "string", "description": "Folder filter"},
+				"type":    map[string]interface{}{"type": "string", "description": "Type filter"},
+				"project": map[string]interface{}{"type": "string", "description": "Project filter"},
+				"tag":     map[string]interface{}{"type": "string", "description": "Tag filter"},
+				"client":  map[string]interface{}{"type": "string", "description": "Client filter"},
+				"limit":   map[string]interface{}{"type": "integer", "description": "Max results"},
+				"offset":  map[string]interface{}{"type": "integer", "description": "Skip this many results"},
+			},
+		},
+		Handler: tools.VaultListHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "vault-tags",
+		Description: "Lists the tags used in the vault with their counters",
+		InputSchema: map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{},
+		},
+		Handler: tools.VaultTagsHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "vault-backlinks",
+		Description: "Returns the notes that link to a note and the links it contains",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{"type": "string", "description": "Relative path inside the vault"},
+			},
+			"required": []string{"path"},
+		},
+		Handler: tools.VaultBacklinksHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "vault-orphans",
+		Description: "Returns the notes without incoming links",
+		InputSchema: map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{},
+		},
+		Handler: tools.VaultOrphansHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "vault-stats",
+		Description: "Statistics of the vault: notes, size, links, tags and breakdown by type, project and client",
+		InputSchema: map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{},
+		},
+		Handler: tools.VaultStatsHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "vault-reindex",
+		Description: "Rebuilds the vault search index from the notes on disk",
+		InputSchema: map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{},
+		},
+		Handler: tools.VaultReindexHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "vault-sync",
+		Description: "Reconciles the memory store with the vault: mirrors every memory as a note and refreshes the project indexes",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"project": map[string]interface{}{"type": "string", "description": "Restrict to one project slug"},
+			},
+		},
+		Handler: tools.VaultSyncHandler,
+	})
+
+	// ---- Importers --------------------------------------------------------
+
+	s.tools.Register(&tools.Tool{
+		Name:        "import-claude-desktop",
+		Description: "Imports the memory of Claude Desktop: local sessions, user preferences and the MCP server configuration",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path":   map[string]interface{}{"type": "string", "description": "Optional official Claude export file or folder to import as well"},
+				"dryRun": map[string]interface{}{"type": "boolean", "description": "Count what would be imported without writing"},
+			},
+		},
+		Handler: tools.ImportClaudeDesktopHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "import-minimax",
+		Description: "Imports the sessions of MiniMax Code into the vault",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path":        map[string]interface{}{"type": "string", "description": "Override the sessions root"},
+				"maxSessions": map[string]interface{}{"type": "integer", "description": "Maximum sessions to import"},
+				"since":       map[string]interface{}{"type": "string", "description": "Only sessions newer than this date (YYYY-MM-DD)"},
+				"dryRun":      map[string]interface{}{"type": "boolean", "description": "Count without writing"},
+			},
+		},
+		Handler: tools.ImportMiniMaxHandler,
+	})
+
+	s.tools.Register(&tools.Tool{
+		Name:        "import-all",
+		Description: "Runs every local importer (Claude Code, Claude Desktop, MiniMax Code) into the vault",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"maxSessions": map[string]interface{}{"type": "integer", "description": "Maximum sessions per project"},
+				"since":       map[string]interface{}{"type": "string", "description": "Only sessions newer than this date (YYYY-MM-DD)"},
+				"dryRun":      map[string]interface{}{"type": "boolean", "description": "Count without writing"},
+			},
+		},
+		Handler: tools.ImportAllHandler,
 	})
 }

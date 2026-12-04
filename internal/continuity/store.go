@@ -98,10 +98,62 @@ type ResumeView struct {
 type Service struct {
 	storage string
 	memory  *memory.Manager
+	mirror  HandoffMirror
+}
+
+// HandoffRecord is the neutral view of a handoff handed over to a mirror.
+type HandoffRecord struct {
+	ProjectID    string
+	HandoffID    string
+	Revision     int
+	SourceClient string
+	Branch       string
+	Commit       string
+	Worktree     string
+	Objective    string
+	Completed    []string
+	Verification []string
+	Pending      []string
+	NextStep     string
+	References   []string
+	UpdatedAt    time.Time
+}
+
+// HandoffMirror receives every stored handoff (the vault implements it).
+type HandoffMirror interface {
+	MirrorHandoff(rec HandoffRecord) error
 }
 
 func New(storagePath string, mem *memory.Manager) *Service {
 	return &Service{storage: storagePath, memory: mem}
+}
+
+// SetMirror installs the mirror used after every write.
+func (s *Service) SetMirror(mirror HandoffMirror) {
+	s.mirror = mirror
+}
+
+// publish sends a handoff to the mirror when one is configured.
+func (s *Service) publish(h Handoff) {
+	if s.mirror == nil {
+		return
+	}
+	_ = s.mirror.MirrorHandoff(HandoffRecord{
+		ProjectID:    h.ProjectID,
+		HandoffID:    h.HandoffID,
+		Revision:     h.Revision,
+		SourceClient: h.SourceClient,
+		Branch:       h.Branch,
+		Commit:       h.Commit,
+		Worktree:     h.Worktree,
+		Objective:    h.Objective,
+		Completed:    h.Completed,
+		Verification: h.Verification,
+		Pending:      h.Pending,
+		NextStep:     h.NextStep,
+		References:   h.References,
+		UpdatedAt:    h.UpdatedAt,
+	})
 }
 
 func (s *Service) Resolve(path, projectID string, create bool) (project.Resolved, error) {
@@ -160,6 +212,7 @@ func (s *Service) Save(in Input) (Result, error) {
 	if err := save(s.storage, next); err != nil {
 		return Result{}, err
 	}
+	s.publish(next)
 	return Result{
 		ProjectID: resolved.ID,
 		HandoffID: next.HandoffID,
@@ -209,6 +262,7 @@ func (s *Service) SaveAuto(path, client, objective, nextStep string, pending []s
 	if err := save(s.storage, next); err != nil {
 		return Result{}, err
 	}
+	s.publish(next)
 	return Result{ProjectID: resolved.ID, HandoffID: AutoHandoffID, Revision: next.Revision, Branch: next.Branch, Commit: next.Commit}, nil
 }
 
@@ -285,6 +339,7 @@ func (s *Service) saveConflict(projectID string, incoming Handoff) (string, erro
 	if err := save(s.storage, incoming); err != nil {
 		return "", err
 	}
+	s.publish(incoming)
 	return id, nil
 }
 

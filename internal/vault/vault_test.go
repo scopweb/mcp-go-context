@@ -1,0 +1,275 @@
+package vault
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/scopweb/mcp-go-context/internal/memory"
+)
+
+func memoryRecordFixture() memory.MirrorRecord {
+	return memory.MirrorRecord{
+		Key:          "usar-via-b",
+		Content:      "Valorar siempre por la vía B (la Gestión).",
+		Project:      "teowin",
+		DecisionType: "architecture",
+		Reason:       "La vía A borra las filas de herraje.",
+		Alternatives: []string{"Revalorar Pedido por línea de órdenes"},
+		Tags:         []string{"valuacion"},
+		Timestamp:    time.Now().UTC(),
+	}
+}
+
+func newTestVault(t *testing.T) *Vault {
+	t.Helper()
+	v, err := New(t.TempDir())
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+	return v
+}
+
+func TestFrontmatterRoundTrip(t *testing.T) {
+	meta := Meta{
+		ID:      "memory:test:key",
+		Title:   "Usar la vía B",
+		Type:    TypeDecision,
+		Project: "teowin",
+		Client:  "claude-code",
+		Tags:    []string{"decision", "valuacion"},
+		Created: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+	}
+	content := meta.Render() + "\n## Contenido\n\nValorar siempre por la vía B.\n"
+
+	raw, body := ParseFrontmatter(content)
+	parsed := MetaFromMap(raw)
+	if parsed.ID != meta.ID || parsed.Title != meta.Title || parsed.Type != meta.Type {
+		t.Fatalf("metadata mismatch: %+v", parsed)
+	}
+	if parsed.Project != "teowin" || parsed.Client != "claude-code" {
+		t.Fatalf("project/client mismatch: %+v", parsed)
+	}
+	if len(parsed.Tags) != 2 || parsed.Tags[0] != "decision" {
+		t.Fatalf("tags mismatch: %v", parsed.Tags)
+	}
+	if !parsed.Created.Equal(meta.Created) {
+		t.Fatalf("created mismatch: %v", parsed.Created)
+	}
+	if !strings.Contains(body, "Valorar siempre") {
+		t.Fatalf("body mismatch: %q", body)
+	}
+}
+
+func TestParseNoteExtractsLinksAndHeadings(t *testing.T) {
+	content := "---\nid: x\ntype: memory\n---\n\n# Título\n\nVer [[10-Proyectos/teowin/Indice]] y [[otra-nota]].\n\n## Sección\n\ntexto\n"
+	note := ParseNote("10-Proyectos/teowin/Memoria/x.md", content, time.Now(), int64(len(content)))
+
+	if note.Title != "Título" {
+		t.Fatalf("title = %q", note.Title)
+	}
+	if len(note.Links) != 2 {
+		t.Fatalf("links = %v", note.Links)
+	}
+	if note.Links[0] != "10-Proyectos/teowin/Indice" {
+		t.Fatalf("first link = %q", note.Links[0])
+	}
+	if len(note.Headings) != 2 {
+		t.Fatalf("headings = %v", note.Headings)
+	}
+}
+
+func TestSearchRanksTitleAboveBody(t *testing.T) {
+	v := newTestVault(t)
+	write := func(path, title, body string) {
+		t.Helper()
+		note := &Note{Meta: Meta{Title: title, Type: TypeNote}, Body: body}
+		if err := v.Write(path, note); err != nil {
+			t.Fatalf("Write(%s) failed: %v", path, err)
+		}
+	}
+	write("a.md", "Valorar presupuestos", "texto sin relación")
+	write("b.md", "Otro tema", "menciona presupuestos de TeoWin en el cuerpo")
+
+	hits, err := v.Search("presupuestos", Filter{}, 10)
+	if err != nil {
+		t.Fatalf("Search() failed: %v", err)
+	}
+	if len(hits) != 2 {
+		t.Fatalf("expected 2 hits, got %d", len(hits))
+	}
+	if hits[0].Note.Path != "a.md" {
+		t.Fatalf("expected a.md first, got %s", hits[0].Note.Path)
+	}
+}
+
+func TestSearchFilters(t *testing.T) {
+	v := newTestVault(t)
+	memory := &Note{Meta: Meta{Title: "memoria de teowin", Type: TypeMemory, Project: "teowin", Tags: []string{"kritico"}}, Body: "contenido"}
+	if err := v.Write("10-Proyectos/teowin/Memoria/m.md", memory); err != nil {
+		t.Fatalf("Write() failed: %v", err)
+	}
+	decision := &Note{Meta: Meta{Title: "decision de teowin", Type: TypeDecision, Project: "teowin"}, Body: "contenido"}
+	if err := v.Write("10-Proyectos/teowin/Decisiones/d.md", decision); err != nil {
+		t.Fatalf("Write() failed: %v", err)
+	}
+	other := &Note{Meta: Meta{Title: "nota de otro", Type: TypeNote, Project: "otro"}, Body: "contenido"}
+	if err := v.Write("10-Proyectos/otro/n.md", other); err != nil {
+		t.Fatalf("Write() failed: %v", err)
+	}
+
+	hits, err := v.Search("contenido", Filter{Type: TypeDecision}, 10)
+	if err != nil {
+		t.Fatalf("Search() failed: %v", err)
+	}
+	if len(hits) != 1 || hits[0].Note.Meta.Type != TypeDecision {
+		t.Fatalf("type filter failed: %+v", hits)
+	}
+
+	hits, err = v.Search("contenido", Filter{Project: "otro"}, 10)
+	if err != nil {
+		t.Fatalf("Search() failed: %v", err)
+	}
+	if len(hits) != 1 || hits[0].Note.Meta.Project != "otro" {
+		t.Fatalf("project filter failed: %+v", hits)
+	}
+
+	hits, err = v.Search("contenido", Filter{Tag: "kritico"}, 10)
+	if err != nil {
+		t.Fatalf("Search() failed: %v", err)
+	}
+	if len(hits) != 1 || hits[0].Note.Meta.Type != TypeMemory {
+		t.Fatalf("tag filter failed: %+v", hits)
+	}
+}
+
+func TestMirrorMemoryCreatesReadableNote(t *testing.T) {
+	v := newTestVault(t)
+	rec := memoryRecordFixture()
+	if err := v.MirrorMemory(rec); err != nil {
+		t.Fatalf("MirrorMemory() failed: %v", err)
+	}
+	// A record with a decision type is stored as a decision note.
+	path := DecisionNotePath("teowin", "usar-via-b")
+	if !v.Exists(path) {
+		t.Fatalf("note %s was not created", path)
+	}
+	raw, err := v.ReadRaw(path)
+	if err != nil {
+		t.Fatalf("ReadRaw() failed: %v", err)
+	}
+	for _, want := range []string{"type: decision", "project: teowin", "Motivo", "Alternativas", "[[10-Proyectos/teowin/Indice]]"} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("note missing %q:\n%s", want, raw)
+		}
+	}
+
+	// A plain memory is stored in the memory folder.
+	plain := memory.MirrorRecord{Key: "nota-simple", Content: "contenido", Project: "teowin"}
+	if err := v.MirrorMemory(plain); err != nil {
+		t.Fatalf("MirrorMemory() failed: %v", err)
+	}
+	if !v.Exists(MemoryNotePath("teowin", "nota-simple")) {
+		t.Fatal("memory note was not created")
+	}
+}
+
+func TestRemoveMirroredMemoryDeletesBothNotes(t *testing.T) {
+	v := newTestVault(t)
+	rec := memoryRecordFixture()
+	if err := v.MirrorMemory(rec); err != nil {
+		t.Fatalf("MirrorMemory() failed: %v", err)
+	}
+	if err := v.RemoveMirroredMemory("teowin", "usar-via-b"); err != nil {
+		t.Fatalf("RemoveMirroredMemory() failed: %v", err)
+	}
+	if v.Exists(MemoryNotePath("teowin", "usar-via-b")) {
+		t.Fatal("memory note still exists")
+	}
+	if v.Exists(DecisionNotePath("teowin", "usar-via-b")) {
+		t.Fatal("decision note still exists")
+	}
+}
+
+func TestIndexSurvivesRestart(t *testing.T) {
+	root := t.TempDir()
+	v, err := New(root)
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+	note := &Note{Meta: Meta{Title: "persistente", Type: TypeMemory}, Body: "contenido del indice"}
+	if err := v.Write("10-Proyectos/x/Memoria/p.md", note); err != nil {
+		t.Fatalf("Write() failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, internalDir, "index.json.gz")); err != nil {
+		t.Fatalf("index file missing: %v", err)
+	}
+
+	reopened, err := New(root)
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+	hits, err := reopened.Search("persistente", Filter{}, 5)
+	if err != nil {
+		t.Fatalf("Search() failed: %v", err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("expected the persisted note to be searchable, got %d hits", len(hits))
+	}
+}
+
+func TestBacklinksAndOrphans(t *testing.T) {
+	v := newTestVault(t)
+	target := &Note{Meta: Meta{Title: "objetivo", Type: TypeMemory}, Body: "contenido"}
+	if err := v.Write("10-Proyectos/x/Memoria/objetivo.md", target); err != nil {
+		t.Fatalf("Write() failed: %v", err)
+	}
+	source := &Note{Meta: Meta{Title: "referencia", Type: TypeMemory}, Body: "ver [[10-Proyectos/x/Memoria/objetivo]]"}
+	if err := v.Write("10-Proyectos/x/Memoria/referencia.md", source); err != nil {
+		t.Fatalf("Write() failed: %v", err)
+	}
+
+	backlinks, err := v.Backlinks("10-Proyectos/x/Memoria/objetivo.md")
+	if err != nil {
+		t.Fatalf("Backlinks() failed: %v", err)
+	}
+	if len(backlinks) != 1 || backlinks[0] != "10-Proyectos/x/Memoria/referencia.md" {
+		t.Fatalf("backlinks = %v", backlinks)
+	}
+	orphans := v.Orphans()
+	for _, orphan := range orphans {
+		if orphan == "10-Proyectos/x/Memoria/objetivo.md" {
+			t.Fatal("objetivo should not be an orphan")
+		}
+	}
+}
+
+func TestSafeRelPathRejectsEscape(t *testing.T) {
+	for _, bad := range []string{"../escape.md", "/abs.md", "C:/win.md", ""} {
+		if _, err := SafeRelPath(bad); err == nil {
+			t.Fatalf("expected %q to be rejected", bad)
+		}
+	}
+	good, err := SafeRelPath("10-Proyectos/x/nota.md")
+	if err != nil {
+		t.Fatalf("SafeRelPath() failed: %v", err)
+	}
+	if good != "10-Proyectos/x/nota.md" {
+		t.Fatalf("good = %q", good)
+	}
+}
+
+func TestTokenizeFoldsAccents(t *testing.T) {
+	tokens := Tokenize("código de presupuesto")
+	found := false
+	for _, token := range tokens {
+		if token == "codigo" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected folded token, got %v", tokens)
+	}
+}

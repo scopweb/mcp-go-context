@@ -136,7 +136,45 @@ func (m *Manager) StoreForProject(project, key, content string, tags []string, d
 	for _, relKey := range mem.Related {
 		m.addBacklink(relKey, mapKey)
 	}
-	return m.saveSession(session)
+	if err := m.saveSession(session); err != nil {
+		return err
+	}
+	m.publish(mem)
+	return nil
+}
+
+// publish sends a stored memory to the mirror (the vault) when one is
+// configured. A failing mirror never breaks the primary store.
+func (m *Manager) publish(mem Memory) {
+	m.mirrorMu.RLock()
+	mirror := m.mirror
+	m.mirrorMu.RUnlock()
+	if mirror == nil {
+		return
+	}
+	_ = mirror.MirrorMemory(MirrorRecord{
+		Key:          mem.Key,
+		Content:      mem.Content,
+		Project:      mem.Project,
+		DecisionType: mem.DecisionType,
+		Reason:       mem.Reason,
+		Alternatives: mem.Alternatives,
+		Tags:         mem.Tags,
+		Related:      mem.Related,
+		Promoted:     mem.Promoted,
+		Timestamp:    mem.Timestamp,
+	})
+}
+
+// unpublish removes the mirrored copy of a deleted memory.
+func (m *Manager) unpublish(mem Memory) {
+	m.mirrorMu.RLock()
+	mirror := m.mirror
+	m.mirrorMu.RUnlock()
+	if mirror == nil {
+		return
+	}
+	_ = mirror.RemoveMirroredMemory(mem.Project, mem.Key)
 }
 
 func (m *Manager) findInProject(userKey, project string) (located, bool) {
@@ -208,15 +246,19 @@ func (m *Manager) evictLowScored(session *Session) bool {
 	}
 	var lowestKey string
 	var lowestScore float64
+	var oldest time.Time
 	found := false
 	for key, mem := range session.Memories {
 		if mem.Promoted || isSuperseded(mem) {
 			continue
 		}
 		score := m.calculateScore(&mem, "", nil, nil)
-		if !found || score < lowestScore {
+		// Ties are broken by age so the oldest memory leaves first and the
+		// eviction stays deterministic.
+		if !found || score < lowestScore || (score == lowestScore && mem.Timestamp.Before(oldest)) {
 			lowestScore = score
 			lowestKey = key
+			oldest = mem.Timestamp
 			found = true
 		}
 	}
