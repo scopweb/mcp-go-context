@@ -5,12 +5,18 @@ import (
 	"fmt"
 )
 
-// Tool represents an MCP tool
+// Tool represents an MCP tool.
+// ReadOnly, Destructive, Idempotent and OpenWorld are filled from the
+// contract catalog at Register time. They drive the MCP annotations.
 type Tool struct {
 	Name        string                 `json:"name"`
 	Description string                 `json:"description"`
 	InputSchema map[string]interface{} `json:"inputSchema"`
 	Handler     ToolHandler            `json:"-"`
+	ReadOnly    bool                   `json:"-"`
+	Destructive bool                   `json:"-"`
+	Idempotent  bool                   `json:"-"`
+	OpenWorld   bool                   `json:"-"`
 }
 
 // ToolHandler is a function that handles tool execution
@@ -33,6 +39,7 @@ func (r *Registry) Register(tool *Tool) error {
 	if _, exists := r.tools[tool.Name]; exists {
 		return fmt.Errorf("tool %s already registered", tool.Name)
 	}
+	applyHint(tool)
 	r.tools[tool.Name] = tool
 	return nil
 }
@@ -42,10 +49,16 @@ func (r *Registry) List() []map[string]interface{} {
 	var tools []map[string]interface{}
 
 	for _, tool := range r.tools {
+		schema := tool.InputSchema
+		if !tool.ReadOnly {
+			schema = schemaWithRequestID(schema)
+		}
 		tools = append(tools, map[string]interface{}{
-			"name":        tool.Name,
-			"description": tool.Description,
-			"inputSchema": tool.InputSchema,
+			"name":         tool.Name,
+			"description":  tool.Description,
+			"inputSchema":  schema,
+			"annotations":  toolAnnotations(tool),
+			"outputSchema": OutputSchema(),
 		})
 	}
 

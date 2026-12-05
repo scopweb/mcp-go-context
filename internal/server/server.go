@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/scopweb/mcp-go-context/internal/analyzer"
 	"github.com/scopweb/mcp-go-context/internal/buildinfo"
@@ -244,6 +245,7 @@ func (s *Server) handleToolCall(req json.RawMessage) (interface{}, error) {
 		Params struct {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
+			RequestID string          `json:"request_id"`
 		} `json:"params"`
 	}
 
@@ -251,14 +253,19 @@ func (s *Server) handleToolCall(req json.RawMessage) (interface{}, error) {
 		return nil, fmt.Errorf("invalid tool call request: %w", err)
 	}
 
+	started := time.Now()
 	result, err := s.tools.Execute(toolReq.Params.Name, toolReq.Params.Arguments, s)
 	if err != nil {
+		// The tool could not run. This stays a JSON-RPC error, not an envelope.
 		return nil, fmt.Errorf("tool execution failed: %w", err)
 	}
 
-	return map[string]interface{}{
-		"content": result,
-	}, nil
+	requestID := strings.TrimSpace(toolReq.Params.RequestID)
+	if requestID == "" {
+		requestID = tools.ArgumentString(toolReq.Params.Arguments, "request_id")
+	}
+	path := tools.ArgumentString(toolReq.Params.Arguments, "path")
+	return tools.WrapToolResult(toolReq.Params.Name, requestID, path, time.Since(started), result), nil
 }
 
 func (s *Server) GetAnalyzer() tools.AnalyzerInterface {
@@ -703,12 +710,12 @@ func (s *Server) registerTools() {
 				"alternatives": map[string]interface{}{
 					"type":        "array",
 					"description": "Alternative approaches considered",
-					"items": map[string]interface{}{"type": "string"},
+					"items":       map[string]interface{}{"type": "string"},
 				},
 				"tags": map[string]interface{}{
 					"type":        "array",
 					"description": "Additional tags",
-					"items": map[string]interface{}{"type": "string"},
+					"items":       map[string]interface{}{"type": "string"},
 				},
 				"path": map[string]interface{}{
 					"type":        "string",
@@ -865,12 +872,12 @@ func (s *Server) registerTools() {
 					"type":        "string",
 					"description": "Client that writes the handoff (claude-code, claude-desktop, opencode, minimax)",
 				},
-				"objective":      map[string]interface{}{"type": "string", "description": "What the work tries to achieve"},
-				"completed":      map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Finished steps"},
-				"verification":   map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Checks that were run"},
-				"pending":        map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Remaining work"},
-				"nextStep":       map[string]interface{}{"type": "string", "description": "The next concrete action"},
-				"references":     map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Files, URLs or commits involved"},
+				"objective":    map[string]interface{}{"type": "string", "description": "What the work tries to achieve"},
+				"completed":    map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Finished steps"},
+				"verification": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Checks that were run"},
+				"pending":      map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Remaining work"},
+				"nextStep":     map[string]interface{}{"type": "string", "description": "The next concrete action"},
+				"references":   map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Files, URLs or commits involved"},
 			},
 			"required": []string{"objective"},
 		},

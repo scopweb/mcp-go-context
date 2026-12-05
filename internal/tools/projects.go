@@ -79,7 +79,11 @@ func ListProjectsHandler(args json.RawMessage, server interface{}) (interface{},
 		}
 	}
 
-	return textResponse(b.String()), nil
+	return successResult(
+		fmt.Sprintf("%d projects", len(idx.Projects)),
+		b.String(),
+		projectListData(idx.Projects),
+	), nil
 }
 
 // SwitchContextHandler sets the active project context and returns a short summary.
@@ -318,7 +322,6 @@ func storeTextFragments(mem MemoryInterface, slug, text string) int {
 	}
 	return stored
 }
-
 
 func osExpandHome(p string) string {
 	if strings.HasPrefix(p, "~/") || p == "~" {

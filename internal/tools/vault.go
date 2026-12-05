@@ -74,7 +74,8 @@ func VaultSearchHandler(args json.RawMessage, server interface{}) (interface{}, 
 		return createErrorResponse(err.Error())
 	}
 	if len(hits) == 0 {
-		return textResponse(fmt.Sprintf("# Vault search: \"%s\"\n\nNo results.\n", params.Query)), nil
+		text := fmt.Sprintf("# Vault search: \"%s\"\n\nNo results.\n", params.Query)
+		return successResult("No results", text, map[string]interface{}{"hits": []map[string]interface{}{}}), nil
 	}
 
 	var b strings.Builder
@@ -103,7 +104,11 @@ func VaultSearchHandler(args json.RawMessage, server interface{}) (interface{}, 
 		}
 		b.WriteString("\n")
 	}
-	return textResponse(b.String()), nil
+	return successResult(
+		fmt.Sprintf("%d notes", len(hits)),
+		b.String(),
+		map[string]interface{}{"hits": vaultSearchHits(hits)},
+	), nil
 }
 
 // VaultReadHandler returns one note of the vault.
@@ -146,7 +151,7 @@ func VaultReadHandler(args json.RawMessage, server interface{}) (interface{}, er
 	}
 	b.WriteString("\n")
 	b.WriteString(note.Body)
-	return textResponse(b.String()), nil
+	return successResult(note.Title, b.String(), vaultReadData(note, backlinks)), nil
 }
 
 // VaultWriteHandler creates or updates a note of the vault.
@@ -211,15 +216,20 @@ func VaultListHandler(args json.RawMessage, server interface{}) (interface{}, er
 	if limit <= 0 {
 		limit = vaultSearchLimit(server)
 	}
-	notes, err := v.List(vault.Filter{
+	filter := vault.Filter{
 		Folder:  params.Folder,
 		Type:    params.Type,
 		Project: params.Project,
 		Tag:     params.Tag,
 		Client:  params.Client,
-		Limit:   limit,
-		Offset:  params.Offset,
-	})
+	}
+	all, err := v.List(filter)
+	if err != nil {
+		return createErrorResponse(err.Error())
+	}
+	filter.Limit = limit
+	filter.Offset = params.Offset
+	notes, err := v.List(filter)
 	if err != nil {
 		return createErrorResponse(err.Error())
 	}
@@ -235,7 +245,11 @@ func VaultListHandler(args json.RawMessage, server interface{}) (interface{}, er
 		}
 		b.WriteString(" — " + note.Title + "\n")
 	}
-	return textResponse(b.String()), nil
+	return successResult(
+		fmt.Sprintf("%d notes", len(all)),
+		b.String(),
+		vaultListData(notes, len(all), params.Offset),
+	), nil
 }
 
 // VaultTagsHandler lists the tags of the vault with their counters.
@@ -332,7 +346,11 @@ func VaultStatsHandler(args json.RawMessage, server interface{}) (interface{}, e
 	for _, key := range sortedMapKeys(stats.ByClient) {
 		b.WriteString("- " + key + ": " + fmt.Sprint(stats.ByClient[key]) + "\n")
 	}
-	return textResponse(b.String()), nil
+	return successResult(
+		fmt.Sprintf("%d notes", stats.Notes),
+		b.String(),
+		vaultStatsData(stats, len(v.Orphans())),
+	), nil
 }
 
 // VaultReindexHandler rebuilds the search index from the notes on disk.

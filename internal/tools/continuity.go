@@ -131,7 +131,7 @@ func ResumeContextHandler(args json.RawMessage, server interface{}) (interface{}
 	if extra := vaultContext(server, view.Project.ID, params.Query, params.Depth); extra != "" {
 		text = text + "\n" + extra
 	}
-	return textResponse(text), nil
+	return successResult(firstLine(text), text, resumeData(view)), nil
 }
 
 // DeleteHandoffHandler removes a handoff of a project and its note in the

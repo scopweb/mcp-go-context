@@ -447,10 +447,6 @@ func sortedScopes(byScope map[string][]analyzer.Dependency) []string {
 	return scopes
 }
 
-func createErrorResponse(message string) ([]map[string]interface{}, error) {
-	return textResponse(fmt.Sprintf("Error: %s", message)), nil
-}
-
 func findKeyFiles(files []*analyzer.FileInfo) []*analyzer.FileInfo {
 	keyFiles := []*analyzer.FileInfo{}
 
@@ -885,21 +881,22 @@ func SearchMemoryHandler(args json.RawMessage, server interface{}) (interface{},
 		return createErrorResponse("Memory manager not available")
 	}
 
+	if searcher, ok := memory.(rankedSearcher); ok {
+		ranked, err := searcher.SearchRanked(params.Query, params.Tags, params.Project)
+		if err != nil {
+			return createErrorResponse(fmt.Sprintf("Search failed: %v", err))
+		}
+		return rankedMemoryResult(ranked, params.Limit), nil
+	}
+
 	results, err := memory.SearchWithProject(params.Query, params.Tags, params.Project)
 	if err != nil {
 		return createErrorResponse(fmt.Sprintf("Search failed: %v", err))
 	}
-
-	if len(results) == 0 {
-		return textResponse("No memories found matching your query"), nil
+	if len(results) > params.Limit {
+		results = results[:params.Limit]
 	}
-
-	items := results
-	if len(items) > params.Limit {
-		items = items[:params.Limit]
-	}
-
-	return textResponse(formatSearchResults(items)), nil
+	return searchMemoryResult(results, nil), nil
 }
 
 // SaveDecisionHandler - Stores a technical decision with structured metadata
@@ -996,7 +993,9 @@ func GetDecisionsHandler(args json.RawMessage, server interface{}) (interface{},
 	}
 
 	if len(results) == 0 {
-		return textResponse("No decisions found matching your criteria"), nil
+		return successResult("No decisions found", "No decisions found matching your criteria", map[string]interface{}{
+			"decisions": []map[string]interface{}{},
+		}), nil
 	}
 
 	var result strings.Builder
@@ -1020,7 +1019,11 @@ func GetDecisionsHandler(args json.RawMessage, server interface{}) (interface{},
 		result.WriteString("---\n\n")
 	}
 
-	return textResponse(result.String()), nil
+	return successResult(
+		fmt.Sprintf("%d decisions", len(results)),
+		result.String(),
+		map[string]interface{}{"decisions": decisionRecords(results)},
+	), nil
 }
 
 // PromoteMemoryHandler - Marks a memory as promoted (high-value, from session convergence)
@@ -1211,7 +1214,11 @@ func MemoryStatsHandler(args json.RawMessage, server interface{}) (interface{}, 
 		result.WriteString(fmt.Sprintf("- **Newest memory**: %s\n", stats.NewestMemoryAt.Format("2006-01-02")))
 	}
 
-	return textResponse(result.String()), nil
+	var byProject map[string]int
+	if lister, ok := mem.(interface{ ListProjects() []memory.ProjectStat }); ok {
+		byProject = projectCounts(lister.ListProjects())
+	}
+	return successResult("Memory stats", result.String(), memoryStatsData(stats, byProject)), nil
 }
 
 func formatBytes(b int64) string {

@@ -172,7 +172,7 @@ func TestAnalyzeProjectHandlerUsesConcreteTypes(t *testing.T) {
 		t.Fatalf("AnalyzeProjectHandler() failed: %v", err)
 	}
 
-	text := result.([]map[string]interface{})[0]["text"].(string)
+	text := resultText(t, result)
 	if !strings.Contains(text, "Project Analysis: /repo") || !strings.Contains(text, "github.com/google/uuid") {
 		t.Fatalf("unexpected response: %s", text)
 	}
@@ -190,7 +190,7 @@ func TestGetContextHandlerUsesConcreteMemoryTypes(t *testing.T) {
 		t.Fatalf("GetContextHandler() failed: %v", err)
 	}
 
-	text := result.([]map[string]interface{})[0]["text"].(string)
+	text := resultText(t, result)
 	if !strings.Contains(text, "Relevant Memory") || !strings.Contains(text, "Use Go for the service") {
 		t.Fatalf("unexpected response: %s", text)
 	}
@@ -213,7 +213,7 @@ func TestChangedFilesContextHandlerUsesConcreteChangedFiles(t *testing.T) {
 		t.Fatalf("ChangedFilesContextHandler() failed: %v", err)
 	}
 
-	text := result.([]map[string]interface{})[0]["text"].(string)
+	text := resultText(t, result)
 	if !strings.Contains(text, "main.go") || !strings.Contains(text, "package main") {
 		t.Fatalf("unexpected response: %s", text)
 	}
@@ -237,7 +237,7 @@ func TestGetDecisionsHandlerUsesConcreteDecisionTypes(t *testing.T) {
 		t.Fatalf("GetDecisionsHandler() failed: %v", err)
 	}
 
-	text := result.([]map[string]interface{})[0]["text"].(string)
+	text := resultText(t, result)
 	if !strings.Contains(text, "Use PostgreSQL") || !strings.Contains(text, "Transactional consistency") {
 		t.Fatalf("unexpected response: %s", text)
 	}

@@ -219,6 +219,64 @@ curl "http://localhost:3000/api/quick-context?query=database+migrations&maxToken
 | `import-all` | Run every local importer |
 | `vault-*` | Search, read, write, list, tag, backlink, stats, reindex and sync the shared vault |
 
+## Tool result envelope
+
+Every `tools/call` returns the markdown in `content` (unchanged, so text clients keep working) and the same result as `structuredContent`. `tools/list` advertises that object in `outputSchema`, plus annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) derived from what each tool actually does.
+
+```json
+{
+  "success": true,
+  "summary": "one line",
+  "command": "search-memory",
+  "path": "",
+  "exitCode": 0,
+  "durationMs": 12,
+  "timedOut": false,
+  "truncated": false,
+  "stdout": "the markdown that is also in content",
+  "stderr": "",
+  "data": {},
+  "errors": [],
+  "requestId": ""
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `success` | The tool ran and did not fail. `false` when `errors` is not empty. |
+| `summary` | One line. This is what a trace store should keep. |
+| `command` | Tool name. |
+| `path` | `path` argument, when the tool has one. |
+| `exitCode` | `0` on success, `1` on a tool failure. |
+| `durationMs` | Time spent inside the handler. |
+| `timedOut` | Always `false` today. Present so the envelope matches the other MCPs. |
+| `truncated` | `true` only when a handler marks its own result as cut. |
+| `stdout` | The readable markdown. Same text as `content`. |
+| `stderr` | Joined error messages. Empty on success. |
+| `data` | Tool payload. `{}` when the handler still returns only markdown. |
+| `errors` | `[{"code","message"}]`. Empty on success. |
+| `requestId` | Echo of `params.request_id`, or of the `request_id` argument on a writing tool. |
+
+A tool that fails (a missing note, a missing argument) sets `isError: true`. The text block still starts with `Error:` so a client that only reads text sees the same line as before. A Go error is different: the tool could not run, and that stays a JSON-RPC error, not an envelope.
+
+`request_id` is optional. It is accepted on every call as `params.request_id`, and writing tools also list it in their input schema. It is echoed; it is not stored inside the memory or the vault.
+
+These tools fill `data` (the markdown stays):
+
+| Tool | `data` |
+| --- | --- |
+| `search-memory` | `{"hits":[{key,score,tags,project,promoted,decisionType,timestamp,content}]}` |
+| `get-decisions` | `{"decisions":[{key,decisionType,reason,alternatives,tags,timestamp,content}]}` |
+| `vault-search` | `{"hits":[{path,title,type,project,tags,score}]}` |
+| `vault-list` | `{"notes":[{path,title,type,project,tags,updated}],"total","offset"}` |
+| `vault-read` | `{"path","title","type","project","tags","content","backlinks"}` |
+| `resume-context` | `{"identity","handoff","decisions"}` |
+| `memory-stats` | `{"total","promoted","byProject","byType"}` |
+| `list-projects` | `{"projects":[...]}` |
+| `vault-stats` | `{"notes","orphans","byType","byProject"}` |
+
+Error codes in use: `not_found`, `invalid_params`, `unavailable`, `tool_error`.
+
 ## Continuity between applications
 
 Claude Desktop, Claude Code, OpenCode and MiniMax Code share work state when they use the same memory directory (`$HOME/.mcp-go-context/memory` by default) and the same vault (`$HOME/.mcp-go-context/vault`).

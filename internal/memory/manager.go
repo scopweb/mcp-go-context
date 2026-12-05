@@ -397,87 +397,14 @@ func (m *Manager) Search(query string, tags []string) ([]*Memory, error) {
 
 // SearchWithProject is Search with an explicit project filter.
 func (m *Manager) SearchWithProject(query string, tags []string, project string) ([]*Memory, error) {
-	if !m.config.Enabled {
-		return nil, fmt.Errorf("memory disabled")
-	}
-
-	unlock, err := m.begin()
+	ranked, err := m.SearchRanked(query, tags, project)
 	if err != nil {
 		return nil, err
 	}
-	defer unlock()
-
-	// Collect candidates using inverted index when possible
-	candidates := make(map[string]*Memory)
-	queryLower := strings.ToLower(query)
-	queryWords := tokenize(queryLower)
-
-	// If query provided, use word index to find candidates
-	if query != "" && len(queryWords) > 0 {
-		for _, word := range queryWords {
-			if keys, exists := m.wordIndex[word]; exists {
-				for key := range keys {
-					if mem := m.findMemory(key); mem != nil {
-						candidates[key] = mem
-					}
-				}
-			}
-		}
-	}
-
-	// If tags provided, use tag index
-	if len(tags) > 0 {
-		for _, tag := range tags {
-			tagLower := strings.ToLower(tag)
-			if keys, exists := m.tagIndex[tagLower]; exists {
-				for key := range keys {
-					if mem := m.findMemory(key); mem != nil {
-						candidates[key] = mem
-					}
-				}
-			}
-		}
-	}
-
-	// If no index hits, fall back to scanning all memories
-	if len(candidates) == 0 {
-		for _, session := range m.sessions {
-			for mapKey, memory := range session.Memories {
-				if isSuperseded(memory) {
-					continue
-				}
-				memCopy := memory
-				candidates[mapKey] = &memCopy
-			}
-		}
-	}
-
-	// Score and filter results (apply project filter)
-	var results []SearchResult
-	for _, mem := range candidates {
-		if !m.matchesProject(mem, project) {
-			continue
-		}
-		score := m.calculateScore(mem, queryLower, queryWords, tags)
-		if score > 0 {
-			results = append(results, SearchResult{Memory: mem, Score: score})
-		}
-	}
-
-	// Sort by score descending
-	sort.Slice(results, func(i, j int) bool {
-		return results[i].Score > results[j].Score
-	})
-
-	// Convert to []*Memory with limit
 	var memories []*Memory
-	for i, res := range results {
-		if m.config.MaxResults > 0 && i >= m.config.MaxResults {
-			break
-		}
-		memories = append(memories, res.Memory)
+	for _, item := range ranked {
+		memories = append(memories, item.Memory)
 	}
-
 	return memories, nil
 }
 

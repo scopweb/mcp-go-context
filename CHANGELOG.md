@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.0] - 2026-12-05
+
+### Added
+- Every tool result now includes `structuredContent` with the common envelope (`success`, `summary`, `command`, `path`, `exitCode`, `durationMs`, `timedOut`, `truncated`, `stdout`, `stderr`, `data`, `errors`, `requestId`) and the same `outputSchema` on `tools/list`.
+- Tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) derived from what each tool does.
+- Optional `request_id` (`params.request_id`, and a `request_id` argument on writing tools) is echoed as `requestId`.
+- Structured `data` for `search-memory`, `get-decisions`, `vault-search`, `vault-list`, `vault-read`, `resume-context`, `memory-stats`, `list-projects` and `vault-stats`. The markdown in `content` is unchanged.
+
+### Changed
+- A tool that fails is `isError: true` with `errors[].code` and `errors[].message`. It is no longer a successful text block that starts with `Error:`.
+
 ## [1.3.4] - 2026-12-04
 
 ### Fixed
